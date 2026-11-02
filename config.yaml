@@ -1,0 +1,111 @@
+app:
+  name: "au-leads"
+  version: "1.0.0"
+
+target:
+  state: "NSW"
+  trade: "plumber"
+
+discovery:
+  overpass_endpoints:
+    - "https://overpass-api.de/api/interpreter"
+    - "https://lz4.overpass-api.de/api/interpreter"
+    - "https://z.overpass-api.de/api/interpreter"
+    - "https://overpass.kumi.systems/api/interpreter"
+  timeout_sec: 60
+  trade_tags:
+    plumber:
+      - "craft=plumber"
+      - "shop=plumber"
+      - "office=plumber"
+      - "craft=gasfitter"
+      - "craft=drainer"
+    electrician:
+      - "craft=electrician"
+      - "shop=electrician"
+    builder:
+      - "craft=builder"
+      - "craft=carpenter"
+    roofer:
+      - "craft=roofer"
+    painter:
+      - "craft=painter"
+    mechanic:
+      - "shop=car_repair"
+    locksmith:
+      - "craft=locksmith"
+      - "shop=locksmith"
+    landscaper:
+      - "craft=gardener"
+      - "craft=landscaper"
+    solar:
+      - "craft=electrician"
+      - "shop=solar"
+    dentist:
+      - "amenity=dentist"
+  tiles:
+    - name: "Sydney Inner & East"
+      bbox: [-33.95, 151.10, -33.80, 151.30]
+    - name: "Sydney North Shore & Northern Beaches"
+      bbox: [-33.85, 151.15, -33.55, 151.35]
+    - name: "Sydney Inner West & Canterbury-Bankstown"
+      bbox: [-33.98, 151.00, -33.85, 151.18]
+    - name: "Sydney Parramatta & Hills District"
+      bbox: [-33.85, 150.95, -33.65, 151.15]
+    - name: "Sydney South & Sutherland Shire"
+      bbox: [-34.12, 151.00, -33.95, 151.18]
+    - name: "Sydney Western Suburbs & Penrith"
+      bbox: [-33.85, 150.65, -33.70, 150.95]
+    - name: "Sydney South West & Campbelltown"
+      bbox: [-34.15, 150.75, -33.88, 150.98]
+    - name: "Newcastle & Hunter Region"
+      bbox: [-33.00, 151.50, -32.75, 151.85]
+    - name: "Central Coast"
+      bbox: [-33.55, 151.25, -33.15, 151.60]
+    - name: "Wollongong & Illawarra"
+      bbox: [-34.60, 150.75, -34.30, 151.00]
+    - name: "NSW Regional North Coast"
+      bbox: [-30.40, 152.90, -28.15, 153.65]
+    - name: "NSW Regional Central West"
+      bbox: [-33.50, 148.50, -32.20, 150.00]
+    - name: "NSW Regional Southern & Riverina"
+      bbox: [-36.15, 146.80, -35.00, 147.50]
+
+crawler:
+  max_pages_per_site: 6
+  max_concurrent: 5
+  rate_limit_per_domain_sec: 1.0
+  timeout_sec: 12
+  user_agent: "Mozilla/5.0 (compatible; AUBusinessLeadBot/1.0; +https://leadgen.internal/bot; compliance@leadgen.internal)"
+
+abn_lookup:
+  api_url: "https://abr.business.gov.au/json/MatchingNames.aspx"
+  min_name_similarity: 0.88
+  require_state_match: true
+  require_active_abn: true
+
+scoring:
+  weights:
+    abn_active: 25
+    licence_confirmed: 15
+    email_valid: 20
+    phone_verified: 15
+    website_live: 10
+    trade_keyword_on_site: 10
+    founder_found: 5
+  tiers:
+    premium_min: 70
+    standard_min: 45
+
+llm:
+  provider: "gemini" # gemini, ollama, or none
+  gemini_model: "gemini-3.5-flash-lite"
+  ollama_url: "http://localhost:11434/api/generate"
+  ollama_model: "llama3"
+
+export:
+  directory: "exports"
+  suppression_file: "data/suppression.txt"
+
+database:
+  url: "sqlite:///data/leads.db"

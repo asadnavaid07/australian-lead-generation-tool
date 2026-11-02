@@ -1,0 +1,83 @@
+# ==========================================
+# Australian Leads Intelligence - .gitignore
+# ==========================================
+
+# 1. Environment Secrets & API Keys (CRITICAL: Never commit real keys)
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+*.guid
+
+# Keep environment example template
+!.env.example
+
+# 2. Python bytecode & runtime
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# 3. Virtual Environments
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# 4. Testing & Code Quality
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.ruff_cache/
+
+# 5. Database & Generated Leads Data
+# *.db
+# *.db-journal
+# *.sqlite
+# *.sqlite3
+# data/*.db
+# data/*.sqlite*
+# data/raw_osm_leads.json
+
+# 6. Generated Client Exports
+exports/*.csv
+exports/*.xlsx
+!exports/.gitkeep
+
+# 7. Logs & Scratch Files
+*.log
+pipeline.log
+logs/
+scratch/
+
+# 8. Editor & Operating System Files
+.vscode/
+.idea/
+*.sublime-project
+*.sublime-workspace
+.DS_Store
+Thumbs.db
+Desktop.ini

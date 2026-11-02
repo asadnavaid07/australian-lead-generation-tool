@@ -1,0 +1,6 @@
+# AU Leads Suppression List
+# Format: one email, domain, or phone per line
+# Lines starting with # are comments
+test@example.com
+info@example.com
+admin@example.com

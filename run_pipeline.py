@@ -1,0 +1,482 @@
+import os
+import sys
+import json
+import logging
+import argparse
+from datetime import datetime
+from typing import List, Dict, Any
+
+# Ensure UTF-8 output on Windows consoles
+if sys.stdout and hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if sys.stderr and hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+from app.db import init_db, get_db_session, load_config
+from app.models import Business, Evidence
+from app.collectors.osm_overpass import OSMOverpassCollector
+from app.collectors.master_plumbers import MasterPlumbersCollector
+from app.collectors.abn_lookup import ABNLookupService, verify_business_abn
+from app.collectors.licence_nsw import NSWLicenceChecker
+from app.enrich.website_crawler import WebsiteCrawler
+from app.enrich.founder_extract import FounderExtractor
+from app.resolve.entity_match import resolve_and_deduplicate
+from app.verify.email_verify import verify_email_status
+from app.verify.phone_verify import verify_phone_number
+from app.verify.website_verify import is_parked_domain, verify_trade_keyword_present
+from app.verify.abn_verify import verify_abn_status
+from app.scoring import calculate_lead_score
+from app.export import export_leads
+from app.llm import get_llm_provider
+
+# Setup logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[
+        logging.StreamHandler(sys.stdout),
+        logging.FileHandler("pipeline.log", encoding="utf-8"),
+    ],
+)
+logger = logging.getLogger("PipelineRunner")
+
+
+def run_pipeline(
+    state: str = "NSW",
+    trade: str = "plumber",
+    target_raw_count: int = 200,
+    config_path: str = "config.yaml",
+) -> Dict[str, Any]:
+    print("\n" + "=" * 70)
+    print(f"🚀 STARTING AU LEAD GENERATION PIPELINE: {trade.upper()} in {state.upper()}")
+    print("=" * 70 + "\n")
+
+    config = load_config(config_path)
+    init_db()
+
+    # -------------------------------------------------------------
+    # STAGE 1: DISCOVER
+    # -------------------------------------------------------------
+    print("\n--- [STAGE 1/8] DISCOVERY (OpenStreetMap Overpass + Master Plumbers Register) ---")
+    raw_discovered: List[Dict[str, Any]] = []
+
+    # 1.1 Trade Registry (e.g. Master Plumbers for plumbers)
+    if trade.lower() == "plumber":
+        print("  -> Querying Master Plumbers official register...", flush=True)
+        mp_collector = MasterPlumbersCollector(
+            timeout_sec=config.get("crawler", {}).get("timeout_sec", 12),
+            max_workers=8,
+            rate_limit_sec=0.2,
+        )
+        mp_leads = mp_collector.collect(max_pages=30, max_results=target_raw_count)
+        print(f"  ✓ Retrieved {len(mp_leads)} real licensed plumbing businesses from Master Plumbers NSW.", flush=True)
+        raw_discovered.extend(mp_leads)
+
+    # 1.2 OSM Overpass Collector
+    if len(raw_discovered) < target_raw_count:
+        needed = target_raw_count - len(raw_discovered)
+        print(f"  -> Querying OpenStreetMap Overpass API for additional {trade}s...")
+        osm_collector = OSMOverpassCollector(
+            endpoints=config.get("discovery", {}).get("overpass_endpoints"),
+            timeout_sec=10,
+            user_agent=config.get("crawler", {}).get("user_agent"),
+        )
+        tiles = config.get("discovery", {}).get("tiles", [])
+        tags = config.get("discovery", {}).get("trade_tags", {}).get(trade, ["craft=plumber"])
+        osm_leads = osm_collector.collect(tiles=tiles[:2], tags=tags, state=state, trade=trade, max_results=needed)
+        print(f"  ✓ Retrieved {len(osm_leads)} businesses from OpenStreetMap Overpass.")
+        raw_discovered.extend(osm_leads)
+
+    print(f"  ★ Total Raw Businesses Discovered: {len(raw_discovered)}")
+
+    # -------------------------------------------------------------
+    # STAGE 2: RESOLVE (Entity Matching & Deduplication)
+    # -------------------------------------------------------------
+    print("\n--- [STAGE 2/8] RESOLVE & DEDUPLICATE (Phone, Domain, Fuzzy Name + Geo) ---")
+    golden_records = resolve_and_deduplicate(raw_discovered)
+    print(f"  ✓ Consolidated {len(raw_discovered)} raw records into {len(golden_records)} unique golden leads.")
+
+    # -------------------------------------------------------------
+    # STAGE 3: ABN VERIFY
+    # -------------------------------------------------------------
+    print("\n--- [STAGE 3/8] ABN VERIFICATION (Official Australian Business Register) ---", flush=True)
+    abn_service = ABNLookupService(
+        min_similarity=config.get("abn_lookup", {}).get("min_name_similarity", 0.85),
+    )
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    def abn_worker(lead_item):
+        try:
+            return lead_item, verify_business_abn(lead_item, abn_service)
+        except Exception:
+            return lead_item, None
+
+    print(f"  -> Concurrently querying Australian Business Register for {len(golden_records)} businesses...", flush=True)
+    abn_matches = 0
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        futures = [executor.submit(abn_worker, lead) for lead in golden_records]
+        for f in as_completed(futures):
+            lead, match = f.result()
+            if match:
+                lead["abn"] = match["abn"]
+                lead["abn_status"] = match["abn_status"]
+                lead["entity_type"] = match["entity_type"]
+                lead.setdefault("evidence", []).append(match["evidence"])
+                if match.get("founder_name") and not lead.get("founder_name"):
+                    lead["founder_name"] = match["founder_name"]
+                    lead["founder_role"] = match.get("founder_role", "Sole Proprietor / Legal Owner")
+                    lead["founder_source_url"] = match.get("founder_source_url")
+                    lead.setdefault("evidence", []).append({
+                        "field": "founder_name",
+                        "value": match["founder_name"],
+                        "source_name": "abr_sole_trader_registry",
+                        "source_url": match.get("founder_source_url", ""),
+                        "confidence": 1.0,
+                    })
+                abn_matches += 1
+
+    print(f"  ✓ ABN verified for {abn_matches} businesses directly from abr.business.gov.au.", flush=True)
+
+    # -------------------------------------------------------------
+    # STAGE 4: ENRICH (Website Crawling & Contact Extraction)
+    # -------------------------------------------------------------
+    print("\n--- [STAGE 4/8] ENRICH (Website Crawling for Published Contacts & About Text) ---")
+    crawler = WebsiteCrawler(
+        max_pages_per_site=config.get("crawler", {}).get("max_pages_per_site", 4),
+        timeout_sec=config.get("crawler", {}).get("timeout_sec", 8),
+        rate_limit_per_domain_sec=config.get("crawler", {}).get("rate_limit_per_domain_sec", 0.5),
+        user_agent=config.get("crawler", {}).get("user_agent"),
+    )
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    def crawl_lead_worker(lead_item):
+        url = lead_item.get("website")
+        if not url:
+            return lead_item, None
+        try:
+            crawl_data = crawler.crawl_site(url)
+            return lead_item, crawl_data
+        except Exception as e:
+            logger.debug(f"Error crawling {url}: {e}")
+            return lead_item, None
+
+    sites_with_url = [l for l in golden_records if l.get("website")]
+    print(f"  -> Concurrently crawling {len(sites_with_url)} business websites with polite per-domain throttling...", flush=True)
+
+    live_count = 0
+    new_emails_count = 0
+
+    with ThreadPoolExecutor(max_workers=10) as executor:
+        futures = [executor.submit(crawl_lead_worker, lead) for lead in sites_with_url]
+        for i, f in enumerate(as_completed(futures), 1):
+            try:
+                lead, crawl_res = f.result()
+            except Exception as e:
+                logger.warning(f"Future error: {e}")
+                continue
+
+            if not crawl_res:
+                continue
+
+            if crawl_res["website_live"]:
+                lead["website_live"] = True
+                live_count += 1
+                lead["_about_text"] = crawl_res["about_text"]
+                lead["_all_text"] = crawl_res["all_text"]
+
+                # Merge published email if not already present
+                if not lead.get("email_published") and crawl_res["emails"]:
+                    lead["email_published"] = crawl_res["emails"][0]
+                    new_emails_count += 1
+
+                # Merge phone if not present
+                if not lead.get("phone") and crawl_res["phones"]:
+                    lead["phone"] = crawl_res["phones"][0]
+
+                # Merge social links
+                if crawl_res["social_links"]:
+                    existing_social = {}
+                    if lead.get("social_links"):
+                        try:
+                            existing_social = json.loads(lead["social_links"])
+                        except Exception:
+                            pass
+                    existing_social.update(crawl_res["social_links"])
+                    lead["social_links"] = json.dumps(existing_social)
+
+                # Append evidence
+                for ev in crawl_res["evidence"]:
+                    lead.setdefault("evidence", []).append(ev)
+
+            if i % 30 == 0 or i == len(sites_with_url):
+                logger.info(f"Crawling progress: [{i}/{len(sites_with_url)}] sites processed ({live_count} live).")
+
+    print(f"  ✓ Crawled {len(sites_with_url)} websites ({live_count} live). Found {new_emails_count} additional published emails.", flush=True)
+
+    # -------------------------------------------------------------
+    # STAGE 5: FOUNDER EXTRACTION (LLM with Strict Evidence Validation)
+    # -------------------------------------------------------------
+    print("\n--- [STAGE 5/8] FOUNDER EXTRACTION (LLM Extraction + Evidence Quote Verification) ---", flush=True)
+    logger.info("Starting Stage 5: Founder Extraction...")
+    llm_provider = get_llm_provider(config)
+    founder_extractor = FounderExtractor(llm_provider=llm_provider)
+
+    founders_found = 0
+    for lead in golden_records:
+        about_text = lead.get("_about_text") or ""
+        biz_name = lead.get("business_name")
+        web_url = lead.get("website") or "https://masterplumbers.com.au"
+
+        # If already verified via ABN Sole Trader registry, preserve it and save LLM quota
+        if about_text and not lead.get("founder_name"):
+            founder_res = founder_extractor.extract_founder(
+                page_text=about_text,
+                source_url=web_url,
+                business_name=biz_name,
+            )
+            if founder_res:
+                lead["founder_name"] = founder_res["founder_name"]
+                lead["founder_role"] = founder_res["founder_role"]
+                lead["founder_source_url"] = founder_res["founder_source_url"]
+                lead.setdefault("evidence", []).append(founder_res["evidence"])
+                founders_found += 1
+
+    print(f"  ✓ Verified human founders/owners for {founders_found} businesses with proof quotes.", flush=True)
+    logger.info(f"Stage 5 complete: {founders_found} founders verified.")
+
+    # -------------------------------------------------------------
+    # STAGE 6: VERIFY (Email Syntax + MX, Phone Normalization, Site Check)
+    # -------------------------------------------------------------
+    print("\n--- [STAGE 6/8] VERIFY (Email MX / Catch-all, Phone E.164, Licence Check) ---", flush=True)
+    logger.info("Starting Stage 6: Lead Verification...")
+    licence_checker = NSWLicenceChecker()
+
+    valid_emails = 0
+    risky_emails = 0
+    valid_phones = 0
+
+    for lead in golden_records:
+        # 6.1 Email verification
+        email = lead.get("email_published")
+        status, reason = verify_email_status(email)
+        lead["email_status"] = status
+        if status == "valid":
+            valid_emails += 1
+        elif status == "risky":
+            risky_emails += 1
+
+        # 6.2 Phone verification
+        phone = lead.get("phone")
+        is_val, norm_phone, phone_type = verify_phone_number(phone)
+        lead["phone_valid"] = is_val
+        if is_val:
+            lead["phone"] = norm_phone
+            valid_phones += 1
+
+        # 6.3 Site trade keyword confirmation
+        all_text = lead.get("_all_text") or lead.get("_about_text") or ""
+        lead["trade_keyword_on_site"] = verify_trade_keyword_present(all_text, trade=trade)
+
+        # 6.4 Licence verification
+        lic_num = lead.get("licence_number")
+        if lic_num:
+            lic_res = licence_checker.verify_licence(lic_num, lead.get("business_name"))
+            if lic_res:
+                lead["licence_status"] = lic_res["licence_status"]
+                lead.setdefault("evidence", []).append(lic_res["evidence"])
+
+    print(f"  ✓ Email checks: {valid_emails} valid, {risky_emails} risky role/catch-all.", flush=True)
+    print(f"  ✓ Phone checks: {valid_phones} Australian E.164 numbers verified.", flush=True)
+    logger.info(f"Stage 6 complete: {valid_emails} valid emails, {valid_phones} valid phones.")
+
+    # -------------------------------------------------------------
+    # STAGE 7: SCORE & TIER
+    # -------------------------------------------------------------
+    print("\n--- [STAGE 7/8] SCORING & TIER ASSIGNMENT (0-100 Multi-Factor Quality Score) ---", flush=True)
+    score_weights = config.get("scoring", {}).get("weights")
+    tier_counts = {"Premium": 0, "Standard": 0, "Low": 0}
+
+    for lead in golden_records:
+        score, tier, breakdown = calculate_lead_score(lead, config_weights=score_weights)
+        lead["score"] = score
+        lead["tier"] = tier
+        lead["_score_breakdown"] = breakdown
+        tier_counts[tier] = tier_counts.get(tier, 0) + 1
+
+    print(f"  ✓ Tier distribution: Premium: {tier_counts['Premium']}, Standard: {tier_counts['Standard']}, Low: {tier_counts['Low']}", flush=True)
+    logger.info(f"Stage 7 complete: Premium={tier_counts['Premium']}, Standard={tier_counts['Standard']}, Low={tier_counts['Low']}")
+
+    # -------------------------------------------------------------
+    # STAGE 8: PERSIST TO DATABASE & EXPORT
+    # -------------------------------------------------------------
+    print("\n--- [STAGE 8/8] PERSISTENCE & EXPORT ---", flush=True)
+    logger.info("Starting Stage 8: DB Persistence and Export...")
+    # Save to SQLite database
+    saved_count = 0
+    with get_db_session() as session:
+        for lead in golden_records:
+            # Check existing by phone or business_name + postcode
+            existing_biz = None
+            if lead.get("phone"):
+                existing_biz = session.query(Business).filter(Business.phone == lead["phone"]).first()
+            if not existing_biz and lead.get("business_name") and lead.get("postcode"):
+                existing_biz = session.query(Business).filter(
+                    Business.business_name == lead["business_name"],
+                    Business.postcode == lead["postcode"],
+                ).first()
+
+            if existing_biz:
+                biz = existing_biz
+                biz.score = lead["score"]
+                biz.tier = lead["tier"]
+                biz.last_verified = datetime.utcnow()
+                if lead.get("email_published"):
+                    biz.email_published = lead["email_published"]
+                    biz.email_status = lead["email_status"]
+                if lead.get("website_live"):
+                    biz.website_live = True
+                if lead.get("founder_name"):
+                    biz.founder_name = lead["founder_name"]
+                    biz.founder_role = lead["founder_role"]
+                    biz.founder_source_url = lead["founder_source_url"]
+            else:
+                biz = Business(
+                    business_name=lead["business_name"],
+                    trading_name=lead.get("trading_name"),
+                    abn=lead.get("abn"),
+                    abn_status=lead.get("abn_status"),
+                    entity_type=lead.get("entity_type"),
+                    trade=lead["trade"],
+                    state=lead["state"],
+                    suburb=lead.get("suburb"),
+                    postcode=lead.get("postcode"),
+                    address=lead.get("address"),
+                    lat=lead.get("lat"),
+                    lon=lead.get("lon"),
+                    phone=lead.get("phone"),
+                    phone_valid=lead.get("phone_valid", False),
+                    website=lead.get("website"),
+                    website_live=lead.get("website_live", False),
+                    email_published=lead.get("email_published"),
+                    email_status=lead.get("email_status", "none"),
+                    founder_name=lead.get("founder_name"),
+                    founder_role=lead.get("founder_role"),
+                    founder_source_url=lead.get("founder_source_url"),
+                    licence_number=lead.get("licence_number"),
+                    licence_status=lead.get("licence_status"),
+                    social_links=lead.get("social_links"),
+                    score=lead["score"],
+                    tier=lead["tier"],
+                    first_seen=datetime.utcnow(),
+                    last_verified=datetime.utcnow(),
+                )
+                session.add(biz)
+                session.flush()
+
+            lead["id"] = biz.id
+            saved_count += 1
+
+            # Store evidence
+            for ev in lead.get("evidence", []):
+                ev_record = Evidence(
+                    business_id=biz.id,
+                    field=ev.get("field", "general"),
+                    value=str(ev.get("value", ""))[:500],
+                    source_name=ev.get("source_name", "collector"),
+                    source_url=ev.get("source_url"),
+                    confidence=ev.get("confidence", 1.0),
+                    retrieved_at=datetime.utcnow(),
+                )
+                session.add(ev_record)
+
+    print(f"  ✓ Saved {saved_count} businesses and their evidence trails to SQLite.")
+
+    # Export CSV & XLSX
+    export_res = export_leads(
+        golden_records,
+        output_dir=config.get("export", {}).get("directory", "exports"),
+        tiers=("Premium", "Standard"),
+        suppression_file=config.get("export", {}).get("suppression_file", "data/suppression.txt"),
+    )
+    print(f"  ✓ Exported {export_res['exported_count']} leads to:")
+    print(f"    - CSV:  {export_res['csv_path']}")
+    print(f"    - XLSX: {export_res['xlsx_path']}")
+
+    # -------------------------------------------------------------
+    # FINAL METRICS & ACCEPTANCE SUMMARY
+    # -------------------------------------------------------------
+    total = len(golden_records)
+    print("\n" + "=" * 70)
+    print("📊 PIPELINE RUN SUMMARY & DATA FILL-RATE AUDIT")
+    print("=" * 70)
+    print(f"Target Trade & State:           {trade.upper()}, {state.upper()}")
+    print(f"Raw Discovered Businesses:      {len(raw_discovered)}")
+    print(f"Unique Golden Leads:            {total}")
+    print(f"Premium Leads (Score >= 70):    {tier_counts['Premium']} ({round(tier_counts['Premium']/total*100, 1)}%)")
+    print(f"Standard Leads (Score 45-69):   {tier_counts['Standard']} ({round(tier_counts['Standard']/total*100, 1)}%)")
+    print(f"Low Leads (Score < 45):         {tier_counts['Low']} ({round(tier_counts['Low']/total*100, 1)}%)")
+    print(f"Suppressed Records at Export:   {export_res['suppressed_count']}")
+
+    print("\n📈 Field-Level Fill Rates (Strictly Verified, No Mocking):")
+    fields = [
+        ("business_name", "Business Name"),
+        ("phone", "Telephone"),
+        ("website", "Website"),
+        ("email_published", "Published Email"),
+        ("founder_name", "Founder/Owner Name"),
+        ("licence_number", "Contractors Licence"),
+        ("abn", "ABN Number"),
+        ("address", "Physical Address"),
+        ("suburb", "Suburb"),
+        ("postcode", "Postcode"),
+    ]
+    for key, label in fields:
+        count = sum(1 for r in golden_records if r.get(key))
+        pct = round(count / total * 100, 1)
+        print(f"  - {label:<22}: {count:>4} / {total} ({pct:>5}%)")
+
+    # Display 10 Sample Premium Leads with Evidence Trail
+    print("\n" + "=" * 70)
+    print("🏆 10 SAMPLE HIGH-SCORING VERIFIED LEADS WITH EVIDENCE PROVENANCE")
+    print("=" * 70)
+    sample_leads = sorted(golden_records, key=lambda x: x["score"], reverse=True)[:10]
+
+    for idx, lead in enumerate(sample_leads, 1):
+        print(f"\n[{idx}] {lead.get('business_name')} (Score: {lead.get('score')} | Tier: {lead.get('tier')})")
+        print(f"    • Suburb/Postcode: {lead.get('suburb')}, {lead.get('state')} {lead.get('postcode')}")
+        print(f"    • Phone:           {lead.get('phone')} (Valid: {lead.get('phone_valid')})")
+        print(f"    • Website:         {lead.get('website')}")
+        print(f"    • Published Email: {lead.get('email_published')} (Status: {lead.get('email_status')})")
+        print(f"    • Founder/Owner:   {lead.get('founder_name')} (Role: {lead.get('founder_role')})")
+        print(f"    • Licence Number:  {lead.get('licence_number')}")
+        print(f"    • Evidence Trail:")
+        for ev in lead.get("evidence", [])[:4]:
+            print(f"        - [{ev.get('source_name')}] {ev.get('field')}: '{ev.get('value')}' (Source: {ev.get('source_url')})")
+
+    print("\n" + "=" * 70)
+    print("Pipeline completed successfully!")
+    print("=" * 70 + "\n")
+
+    return {
+        "golden_records": golden_records,
+        "export": export_res,
+        "tier_counts": tier_counts,
+    }
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Run AU Business Leads Pipeline")
+    parser.add_argument("--state", type=str, default="NSW", help="Target Australian State (default: NSW)")
+    parser.add_argument("--trade", type=str, default="plumber", help="Target trade (default: plumber)")
+    parser.add_argument("--limit", type=int, default=200, help="Target raw business count (default: 200)")
+    parser.add_argument("--config", type=str, default="config.yaml", help="Path to config.yaml")
+
+    args = parser.parse_args()
+    run_pipeline(
+        state=args.state,
+        trade=args.trade,
+        target_raw_count=args.limit,
+        config_path=args.config,
+    )
