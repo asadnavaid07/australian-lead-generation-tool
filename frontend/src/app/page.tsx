@@ -1,0 +1,265 @@
+"use client";
+
+import React, { useState } from "react";
+import { User, Lead, UserLeadAction, SuppressionItem, OutreachStatus } from "../types";
+import { MOCK_USERS, MOCK_LEADS, MOCK_USER_ACTIONS, MOCK_SUPPRESSIONS } from "../data/mockData";
+import { Header } from "../components/Header";
+import { UserQuotaCard } from "../components/UserQuotaCard";
+import { LeadTable } from "../components/LeadTable";
+import { MyLeadsView } from "../components/MyLeadsView";
+import { AdminUsersView } from "../components/AdminUsersView";
+import { AdminAuditView } from "../components/AdminAuditView";
+import { AdminScraperView } from "../components/AdminScraperView";
+import { AdminSuppressionView } from "../components/AdminSuppressionView";
+import { LeadDetailDrawer } from "../components/LeadDetailDrawer";
+import { BusinessResearchTab } from "../components/BusinessResearchTab";
+import { LeadTier } from "../types";
+
+export default function Home() {
+  // State
+  const [users, setUsers] = useState<User[]>(MOCK_USERS);
+  // Default to Sarah Connor (sales member) so the user experiences the member quota UI immediately
+  const [currentUser, setCurrentUser] = useState<User>(MOCK_USERS[1]);
+  const [leads, setLeads] = useState<Lead[]>(MOCK_LEADS);
+  const [userActions, setUserActions] = useState<UserLeadAction[]>(MOCK_USER_ACTIONS);
+  const [suppressions, setSuppressions] = useState<SuppressionItem[]>(MOCK_SUPPRESSIONS);
+  const [activeTab, setActiveTab] = useState<string>("leads");
+
+  // Drawers and Modals
+  const [evidenceLead, setEvidenceLead] = useState<Lead | null>(null);
+
+  // Switch Active User / Persona
+  const handleSwitchUser = (selectedUser: User) => {
+    setCurrentUser(selectedUser);
+    // If switching from admin to member while on an admin-only tab, switch back to leads tab
+    if (selectedUser.role === "member" && activeTab.startsWith("admin-")) {
+      setActiveTab("leads");
+    }
+  };
+
+  // Instant 1-Click Mark Lead as Used (No heavy modal or complex follow-up inputs)
+  const handleMarkLeadAsUsed = (targetLead: Lead) => {
+    // Check if already used by this user
+    const alreadyUsed = userActions.some((a) => a.userId === currentUser.id && a.leadId === targetLead.id);
+    if (alreadyUsed) return;
+
+    // Check quota for members
+    if (currentUser.role !== "admin") {
+      const tierKey = targetLead.tier.toLowerCase() as "low" | "standard" | "premium";
+      if (currentUser.quota[tierKey].used >= currentUser.quota[tierKey].total) {
+        alert(`You have reached your monthly discovery limit of ${currentUser.quota[tierKey].total} ${targetLead.tier} leads.`);
+        return;
+      }
+    }
+
+    // 1. Create audit action
+    const newAction: UserLeadAction = {
+      id: `act_${Date.now()}`,
+      userId: currentUser.id,
+      userName: currentUser.name,
+      leadId: targetLead.id,
+      businessName: targetLead.business_name,
+      tier: targetLead.tier,
+      action: "used",
+      outreachStatus: "Contacted",
+      notes: "Marked as used",
+      timestamp: new Date().toISOString().replace("T", " ").substring(0, 19),
+    };
+
+    setUserActions((prev) => [newAction, ...prev]);
+
+    // 2. Deduct 1 from user's quota for that tier (if not admin)
+    if (currentUser.role !== "admin") {
+      const tierKey = targetLead.tier.toLowerCase() as "low" | "standard" | "premium";
+      const updatedUser = {
+        ...currentUser,
+        quota: {
+          ...currentUser.quota,
+          [tierKey]: {
+            ...currentUser.quota[tierKey],
+            used: Math.min(currentUser.quota[tierKey].total, currentUser.quota[tierKey].used + 1),
+          },
+        },
+      };
+
+      setCurrentUser(updatedUser);
+      setUsers((prev) => prev.map((u) => (u.id === updatedUser.id ? updatedUser : u)));
+    }
+  };
+
+  // Update outreach status on a claimed lead
+  const handleUpdateStatus = (actionId: string, newStatus: OutreachStatus) => {
+    setUserActions((prev) =>
+      prev.map((act) => (act.id === actionId ? { ...act, outreachStatus: newStatus } : act))
+    );
+  };
+
+  // Research & Token Deduction Handlers
+  const handleDeductResearchQuota = (tier: LeadTier, count: number) => {
+    const quotaKey = tier.toLowerCase() as "low" | "standard" | "premium";
+    setUsers((prevUsers) =>
+      prevUsers.map((u) => {
+        if (u.id === currentUser.id) {
+          return {
+            ...u,
+            quota: {
+              ...u.quota,
+              [quotaKey]: {
+                ...u.quota[quotaKey],
+                used: Math.min(u.quota[quotaKey].total, u.quota[quotaKey].used + count),
+              },
+            },
+          };
+        }
+        return u;
+      })
+    );
+
+    setCurrentUser((prev) => ({
+      ...prev,
+      quota: {
+        ...prev.quota,
+        [quotaKey]: {
+          ...prev.quota[quotaKey],
+          used: Math.min(prev.quota[quotaKey].total, prev.quota[quotaKey].used + count),
+        },
+      },
+    }));
+  };
+
+  const handleAddResearchLeads = (newLeads: Lead[]) => {
+    setLeads((prev) => [...newLeads, ...prev]);
+  };
+
+  // Admin: Toggle user status
+  const handleToggleUserStatus = (userId: string) => {
+    setUsers((prev) =>
+      prev.map((u) => (u.id === userId ? { ...u, status: u.status === "active" ? "suspended" : "active" } : u))
+    );
+  };
+
+  // Admin: Reset user quota
+  const handleResetQuota = (userId: string) => {
+    setUsers((prev) =>
+      prev.map((u) => {
+        if (u.id === userId) {
+          return {
+            ...u,
+            quota: {
+              low: { ...u.quota.low, used: 0 },
+              standard: { ...u.quota.standard, used: 0 },
+              premium: { ...u.quota.premium, used: 0 },
+            },
+          };
+        }
+        return u;
+      })
+    );
+  };
+
+  // Admin: Add simulated scraped leads
+  const handleAddScrapedLeads = (newLeads: Lead[]) => {
+    setLeads((prev) => [...newLeads, ...prev]);
+  };
+
+  // Admin: Add suppression item
+  const handleAddSuppression = (item: Omit<SuppressionItem, "id" | "addedAt">) => {
+    const newItem: SuppressionItem = {
+      ...item,
+      id: `sup_${Date.now()}`,
+      addedAt: new Date().toISOString().substring(0, 10),
+    };
+    setSuppressions((prev) => [newItem, ...prev]);
+  };
+
+  // Admin: Remove suppression item
+  const handleRemoveSuppression = (id: string) => {
+    setSuppressions((prev) => prev.filter((s) => s.id !== id));
+  };
+
+  return (
+    <div className="min-h-screen bg-[#f8f9fc] text-slate-900 flex flex-col font-sans">
+      {/* Top Header & Demo Role Switcher */}
+      <Header
+        currentUser={currentUser}
+        onSwitchUser={handleSwitchUser}
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        allUsers={users}
+      />
+
+      {/* Main Content Area */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-1 w-full">
+        {/* Tier Quota Card or Admin Stats */}
+        <UserQuotaCard
+          user={currentUser}
+          onResetQuota={() => handleResetQuota(currentUser.id)}
+        />
+
+        {/* Tab Views */}
+        {activeTab === "leads" && (
+          <LeadTable
+            leads={leads}
+            currentUser={currentUser}
+            userActions={userActions}
+            onMarkAsUsed={handleMarkLeadAsUsed}
+            onOpenEvidence={(lead) => setEvidenceLead(lead)}
+          />
+        )}
+
+        {activeTab === "my-leads" && (
+          <MyLeadsView
+            currentUser={currentUser}
+            leads={leads}
+            userActions={userActions}
+            onUpdateStatus={handleUpdateStatus}
+          />
+        )}
+
+        {activeTab === "admin-users" && currentUser.role === "admin" && (
+          <AdminUsersView
+            users={users}
+            onToggleStatus={handleToggleUserStatus}
+            onResetQuota={handleResetQuota}
+          />
+        )}
+
+        {activeTab === "admin-audit" && currentUser.role === "admin" && (
+          <AdminAuditView
+            userActions={userActions}
+            leads={leads}
+            onOpenEvidence={(lead) => setEvidenceLead(lead)}
+          />
+        )}
+
+        {activeTab === "admin-scraper" && currentUser.role === "admin" && (
+          <AdminScraperView onAddScrapedLeads={handleAddScrapedLeads} />
+        )}
+
+        {activeTab === "admin-suppression" && currentUser.role === "admin" && (
+          <AdminSuppressionView
+            suppressions={suppressions}
+            onAddSuppression={handleAddSuppression}
+            onRemoveSuppression={handleRemoveSuppression}
+          />
+        )}
+      </main>
+
+      {/* Interactive Evidence Drawer - Restricted to Admin Only */}
+      {currentUser.role === "admin" && (
+        <LeadDetailDrawer lead={evidenceLead} onClose={() => setEvidenceLead(null)} />
+      )}
+
+      {/* Footer (AR Shakir / Financy Clean Footer) */}
+      <footer className="border-t border-slate-100 bg-white py-8 mt-16 text-xs text-slate-400">
+        <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
+            <span className="font-extrabold text-slate-800 text-sm tracking-tight">AusLeads<span className="text-indigo-600">.</span></span>
+            <span>• Australian Business Register Verified Discovery</span>
+          </div>
+          <span className="text-slate-400">Spam Act 2003 Compliant • Commercial Electronic Messaging Verified</span>
+        </div>
+      </footer>
+    </div>
+  );
+}

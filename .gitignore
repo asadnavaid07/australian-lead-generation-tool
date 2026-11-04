@@ -81,3 +81,6 @@ scratch/
 .DS_Store
 Thumbs.db
 Desktop.ini
+frontend/node_modules/
+frontend/.next/
+frontend/out/
