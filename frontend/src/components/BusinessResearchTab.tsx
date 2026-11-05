@@ -198,15 +198,15 @@ export const BusinessResearchTab: React.FC<BusinessResearchTabProps> = ({
 
           {/* Token Pills */}
           <div className="flex items-center gap-2 bg-slate-50 p-2 rounded-xl border border-slate-200">
-            <div className="text-center px-3 py-1 bg-white rounded-lg border border-amber-200 shadow-2xs">
+            <div className="text-center px-3 py-1 bg-white rounded-lg border border-amber-200 shadow-sm">
               <div className="text-xs font-bold text-amber-700">{premLeft}</div>
               <div className="text-[10px] text-slate-400 font-medium">Premium</div>
             </div>
-            <div className="text-center px-3 py-1 bg-white rounded-lg border border-blue-200 shadow-2xs">
+            <div className="text-center px-3 py-1 bg-white rounded-lg border border-blue-200 shadow-sm">
               <div className="text-xs font-bold text-blue-700">{stdLeft}</div>
               <div className="text-[10px] text-slate-400 font-medium">Standard</div>
             </div>
-            <div className="text-center px-3 py-1 bg-white rounded-lg border border-slate-200 shadow-2xs">
+            <div className="text-center px-3 py-1 bg-white rounded-lg border border-slate-200 shadow-sm">
               <div className="text-xs font-bold text-slate-700">{lowLeft}</div>
               <div className="text-[10px] text-slate-400 font-medium">Low</div>
             </div>

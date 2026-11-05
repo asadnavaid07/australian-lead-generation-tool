@@ -1,13 +1,14 @@
 "use client";
 
 import React, { useState } from "react";
-import { User, Lead, UserLeadAction, SuppressionItem, OutreachStatus } from "../types";
-import { MOCK_USERS, MOCK_LEADS, MOCK_USER_ACTIONS, MOCK_SUPPRESSIONS } from "../data/mockData";
+import { User, Lead, UserLeadAction, SuppressionItem, OutreachStatus, LeadNote, LeadQualityTag } from "../types";
+import { MOCK_USERS, MOCK_LEADS, MOCK_USER_ACTIONS, MOCK_SUPPRESSIONS, MOCK_LEAD_NOTES } from "../data/mockData";
 import { Header } from "../components/Header";
 import { UserQuotaCard } from "../components/UserQuotaCard";
 import { LeadTable } from "../components/LeadTable";
 import { MyLeadsView } from "../components/MyLeadsView";
 import { AdminUsersView } from "../components/AdminUsersView";
+import { ManagerPortalView } from "../components/ManagerPortalView";
 import { AdminAuditView } from "../components/AdminAuditView";
 import { AdminScraperView } from "../components/AdminScraperView";
 import { AdminSuppressionView } from "../components/AdminSuppressionView";
@@ -23,7 +24,8 @@ export default function Home() {
   const [leads, setLeads] = useState<Lead[]>(MOCK_LEADS);
   const [userActions, setUserActions] = useState<UserLeadAction[]>(MOCK_USER_ACTIONS);
   const [suppressions, setSuppressions] = useState<SuppressionItem[]>(MOCK_SUPPRESSIONS);
-  const [activeTab, setActiveTab] = useState<string>("leads");
+  const [notes, setNotes] = useState<LeadNote[]>(MOCK_LEAD_NOTES);
+  const [activeTab, setActiveTab] = useState<string>("manager-team");
 
   // Drawers and Modals
   const [evidenceLead, setEvidenceLead] = useState<Lead | null>(null);
@@ -31,9 +33,17 @@ export default function Home() {
   // Switch Active User / Persona
   const handleSwitchUser = (selectedUser: User) => {
     setCurrentUser(selectedUser);
-    // If switching from admin to member while on an admin-only tab, switch back to leads tab
-    if (selectedUser.role === "member" && activeTab.startsWith("admin-")) {
-      setActiveTab("leads");
+    // Role-based navigation guard
+    if (selectedUser.role === "manager") {
+      setActiveTab("manager-team");
+    } else if (selectedUser.role === "member") {
+      if (activeTab.startsWith("admin-") || activeTab === "manager-team") {
+        setActiveTab("leads");
+      }
+    } else if (selectedUser.role === "admin") {
+      if (activeTab === "manager-team") {
+        setActiveTab("leads");
+      }
     }
   };
 
@@ -85,6 +95,118 @@ export default function Home() {
       setCurrentUser(updatedUser);
       setUsers((prev) => prev.map((u) => (u.id === updatedUser.id ? updatedUser : u)));
     }
+  };
+
+  // Add or Update Note: Strictly 1 note per user per lead
+  const handleSaveNote = (leadId: number, content: string, qualityTag: LeadQualityTag) => {
+    setNotes((prevNotes) => {
+      const existingIndex = prevNotes.findIndex(
+        (n) => n.leadId === leadId && n.userId === currentUser.id
+      );
+      const now = new Date().toISOString().replace("T", " ").substring(0, 19);
+
+      if (existingIndex >= 0) {
+        // Update existing note
+        const updated = [...prevNotes];
+        updated[existingIndex] = {
+          ...updated[existingIndex],
+          content,
+          qualityTag,
+          updatedAt: now,
+        };
+        return updated;
+      } else {
+        // Create new note
+        const newNote: LeadNote = {
+          id: `note_${Date.now()}_${currentUser.id}`,
+          leadId,
+          userId: currentUser.id,
+          userName: currentUser.name,
+          userRole: currentUser.role,
+          userAvatar: currentUser.avatar,
+          content,
+          qualityTag,
+          createdAt: now,
+          updatedAt: now,
+        };
+        return [newNote, ...prevNotes];
+      }
+    });
+  };
+
+  const handleDeleteNote = (leadId: number) => {
+    setNotes((prevNotes) =>
+      prevNotes.filter((n) => !(n.leadId === leadId && n.userId === currentUser.id))
+    );
+  };
+
+  // Manager / Admin: Assign lead to team representative
+  const handleAssignLeadToRep = (targetLead: Lead, targetUserId: string) => {
+    const targetUser = users.find((u) => u.id === targetUserId);
+    if (!targetUser) return;
+
+    const tierKey = targetLead.tier.toLowerCase() as "low" | "standard" | "premium";
+    if (targetUser.quota[tierKey].used >= targetUser.quota[tierKey].total) {
+      alert(`${targetUser.name} has no remaining ${targetLead.tier} tokens.`);
+      return;
+    }
+
+    // Deduct 1 token from target user
+    setUsers((prev) =>
+      prev.map((u) => {
+        if (u.id === targetUserId) {
+          return {
+            ...u,
+            quota: {
+              ...u.quota,
+              [tierKey]: {
+                ...u.quota[tierKey],
+                used: u.quota[tierKey].used + 1,
+              },
+            },
+          };
+        }
+        return u;
+      })
+    );
+
+    // Create claimed action for this rep
+    const newAction: UserLeadAction = {
+      id: `act_${Date.now()}`,
+      userId: targetUser.id,
+      userName: targetUser.name,
+      leadId: targetLead.id,
+      businessName: targetLead.business_name,
+      tier: targetLead.tier,
+      action: "used",
+      outreachStatus: "New",
+      notes: `Assigned by Manager ${currentUser.name.split(" ")[0]}`,
+      timestamp: new Date().toISOString().replace("T", " ").substring(0, 19),
+    };
+
+    setUserActions((prev) => [newAction, ...prev]);
+    alert(`Assigned ${targetLead.business_name} to ${targetUser.name}!`);
+  };
+
+  // Manager: Reassign lead from one team member to another
+  const handleReassignLead = (actionId: string, toUserId: string) => {
+    const toUser = users.find((u) => u.id === toUserId);
+    if (!toUser) return;
+
+    setUserActions((prev) =>
+      prev.map((act) => {
+        if (act.id === actionId) {
+          return {
+            ...act,
+            userId: toUser.id,
+            userName: toUser.name,
+            notes: `Reassigned to ${toUser.name.split(" ")[0]} by Manager ${currentUser.name.split(" ")[0]}`,
+            timestamp: new Date().toISOString().replace("T", " ").substring(0, 19),
+          };
+        }
+        return act;
+      })
+    );
   };
 
   // Update outreach status on a claimed lead
@@ -190,20 +312,39 @@ export default function Home() {
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-1 w-full">
-        {/* Tier Quota Card or Admin Stats */}
-        <UserQuotaCard
-          user={currentUser}
-          onResetQuota={() => handleResetQuota(currentUser.id)}
-        />
+        {/* Tier Quota Card or Admin Stats (Hidden for Manager to keep portal clean) */}
+        {currentUser.role !== "manager" && (
+          <UserQuotaCard
+            user={currentUser}
+            onResetQuota={() => handleResetQuota(currentUser.id)}
+          />
+        )}
 
-        {/* Tab Views */}
-        {activeTab === "leads" && (
+        {/* Manager Portal: Assigned Team Members & Detail */}
+        {activeTab === "manager-team" && currentUser.role === "manager" && (
+          <ManagerPortalView
+            currentManager={currentUser}
+            allUsers={users}
+            leads={leads}
+            userActions={userActions}
+            notes={notes}
+            onOpenEvidence={(lead) => setEvidenceLead(lead)}
+          />
+        )}
+
+        {/* Lead Directory (Members & Admins) */}
+        {activeTab === "leads" && currentUser.role !== "manager" && (
           <LeadTable
             leads={leads}
             currentUser={currentUser}
+            allUsers={users}
             userActions={userActions}
+            notes={notes}
             onMarkAsUsed={handleMarkLeadAsUsed}
             onOpenEvidence={(lead) => setEvidenceLead(lead)}
+            onSaveNote={handleSaveNote}
+            onDeleteNote={handleDeleteNote}
+            onAssignLead={handleAssignLeadToRep}
           />
         )}
 
@@ -212,7 +353,10 @@ export default function Home() {
             currentUser={currentUser}
             leads={leads}
             userActions={userActions}
+            notes={notes}
             onUpdateStatus={handleUpdateStatus}
+            onSaveNote={handleSaveNote}
+            onDeleteNote={handleDeleteNote}
           />
         )}
 
@@ -228,7 +372,11 @@ export default function Home() {
           <AdminAuditView
             userActions={userActions}
             leads={leads}
+            currentUser={currentUser}
+            notes={notes}
             onOpenEvidence={(lead) => setEvidenceLead(lead)}
+            onSaveNote={handleSaveNote}
+            onDeleteNote={handleDeleteNote}
           />
         )}
 

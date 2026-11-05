@@ -1,4 +1,4 @@
-export type UserRole = "admin" | "member";
+export type UserRole = "admin" | "manager" | "member";
 
 export type LeadTier = "Premium" | "Standard" | "Low";
 
@@ -11,6 +11,9 @@ export interface User {
   role: UserRole;
   avatar: string;
   status: "active" | "suspended";
+  teamName?: string;
+  managerId?: string; // If member, who manages them
+  managedUserIds?: string[]; // If manager, which reps they manage
   quota: {
     low: { used: number; total: number };
     standard: { used: number; total: number };
@@ -77,4 +80,25 @@ export interface SuppressionItem {
   value: string;
   reason: string;
   addedAt: string;
+}
+
+export type LeadQualityTag =
+  | "High Quality"
+  | "Interested"
+  | "Follow-up"
+  | "Invalid Info"
+  | "Not Interested"
+  | "General";
+
+export interface LeadNote {
+  id: string;
+  leadId: number;
+  userId: string;
+  userName: string;
+  userRole: UserRole;
+  userAvatar?: string;
+  content: string;
+  qualityTag: LeadQualityTag;
+  createdAt: string;
+  updatedAt: string;
 }

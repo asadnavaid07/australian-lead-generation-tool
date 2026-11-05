@@ -3,14 +3,7 @@
 import React, { useState } from "react";
 import { User } from "../types";
 import {
-  ShieldCheck,
-  UserCheck,
-  Building2,
-  LayoutDashboard,
   Users,
-  History,
-  Bot,
-  Ban,
   ChevronDown,
   Check,
 } from "lucide-react";
@@ -31,62 +24,86 @@ export const Header: React.FC<HeaderProps> = ({
   allUsers,
 }) => {
   const isAdmin = currentUser.role === "admin";
+  const isManager = currentUser.role === "manager";
   const [showPersonaMenu, setShowPersonaMenu] = useState(false);
 
   return (
-    <header className="bg-white/90 backdrop-blur-md sticky top-0 z-40 border-b border-slate-100 transition-all">
+    <header className="bg-white/95 backdrop-blur-sm sticky top-0 z-40 border-b border-zinc-200/80 transition-all">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-20">
-          {/* Logo & Brand (AR Shakir inspired: bold, clean, modern) */}
-          <div className="flex items-center gap-8">
-            <div className="flex items-center gap-2.5 cursor-pointer" onClick={() => onSelectTab("leads")}>
-              <div className="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-black text-lg shadow-md shadow-indigo-500/20">
-                A
+        <div className="flex items-center justify-between h-16">
+          {/* Logo & Brand */}
+          <div className="flex items-center gap-6">
+            <div
+              className="flex items-center gap-2.5 cursor-pointer"
+              onClick={() => onSelectTab(isManager ? "manager-team" : "leads")}
+            >
+              <div className="w-8 h-8 rounded-lg bg-zinc-900 text-white flex items-center justify-center font-bold text-sm">
+                AL
               </div>
               <div>
-                <span className="font-extrabold text-slate-900 text-lg tracking-tight">
-                  AusLeads<span className="text-indigo-600">.</span>
+                <span className="font-semibold text-zinc-900 text-sm tracking-tight">
+                  AusLeads
                 </span>
-                <span className="block text-[10px] uppercase tracking-wider text-slate-400 font-bold -mt-1">
-                  Tradie Intelligence
+                <span className="block text-[10px] tracking-wider text-zinc-400 font-medium -mt-0.5">
+                  Commercial Registry
                 </span>
               </div>
             </div>
 
-            {/* Navigation Tabs (Financy / AR Shakir clean links) */}
-            <nav className="hidden md:flex items-center gap-1 bg-slate-50/80 p-1 rounded-2xl border border-slate-100">
-              <button
-                onClick={() => onSelectTab("leads")}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                  activeTab === "leads"
-                    ? "bg-white text-indigo-600 shadow-xs"
-                    : "text-slate-500 hover:text-slate-900 hover:bg-slate-100/50"
-                }`}
-              >
-                Lead Directory
-              </button>
-
-              {!isAdmin && (
+            {/* Navigation Tabs - Role-Specific */}
+            <nav className="hidden md:flex items-center gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200/60">
+              {/* Member & Admin: Lead Directory */}
+              {!isManager && (
                 <button
-                  onClick={() => onSelectTab("my-leads")}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-                    activeTab === "my-leads"
-                      ? "bg-white text-indigo-600 shadow-xs"
-                      : "text-slate-500 hover:text-slate-900 hover:bg-slate-100/50"
+                  onClick={() => onSelectTab("leads")}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                    activeTab === "leads"
+                      ? "bg-white text-zinc-900 shadow-sm"
+                      : "text-zinc-600 hover:text-zinc-900"
                   }`}
                 >
-                  My Used Leads
+                  Lead Directory
                 </button>
               )}
 
+              {/* Member Only: My Claimed Leads */}
+              {!isAdmin && !isManager && (
+                <button
+                  onClick={() => onSelectTab("my-leads")}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                    activeTab === "my-leads"
+                      ? "bg-white text-zinc-900 shadow-sm"
+                      : "text-zinc-600 hover:text-zinc-900"
+                  }`}
+                >
+                  My Claimed Leads
+                </button>
+              )}
+
+              {/* Manager Only: Assigned Team Members Tab */}
+              {isManager && (
+                <button
+                  onClick={() => onSelectTab("manager-team")}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                    activeTab === "manager-team"
+                      ? "bg-white text-zinc-900 shadow-sm"
+                      : "text-zinc-600 hover:text-zinc-900"
+                  }`}
+                >
+                  <Users className="w-3.5 h-3.5 text-zinc-500" />
+                  <span>Assigned Team Members</span>
+                </button>
+              )}
+
+              {/* Admin Tabs */}
               {isAdmin && (
                 <>
                   <button
                     onClick={() => onSelectTab("admin-users")}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                       activeTab === "admin-users"
-                        ? "bg-white text-indigo-600 shadow-xs"
-                        : "text-slate-500 hover:text-slate-900 hover:bg-slate-100/50"
+                        ? "bg-white text-zinc-900 shadow-sm"
+                        : "text-zinc-600 hover:text-zinc-900"
                     }`}
                   >
                     Team & Quotas
@@ -94,10 +111,10 @@ export const Header: React.FC<HeaderProps> = ({
 
                   <button
                     onClick={() => onSelectTab("admin-audit")}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                       activeTab === "admin-audit"
-                        ? "bg-white text-indigo-600 shadow-xs"
-                        : "text-slate-500 hover:text-slate-900 hover:bg-slate-100/50"
+                        ? "bg-white text-zinc-900 shadow-sm"
+                        : "text-zinc-600 hover:text-zinc-900"
                     }`}
                   >
                     Usage Audit
@@ -105,10 +122,10 @@ export const Header: React.FC<HeaderProps> = ({
 
                   <button
                     onClick={() => onSelectTab("admin-scraper")}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                       activeTab === "admin-scraper"
-                        ? "bg-white text-indigo-600 shadow-xs"
-                        : "text-slate-500 hover:text-slate-900 hover:bg-slate-100/50"
+                        ? "bg-white text-zinc-900 shadow-sm"
+                        : "text-zinc-600 hover:text-zinc-900"
                     }`}
                   >
                     Scraper Console
@@ -116,10 +133,10 @@ export const Header: React.FC<HeaderProps> = ({
 
                   <button
                     onClick={() => onSelectTab("admin-suppression")}
-                    className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
                       activeTab === "admin-suppression"
-                        ? "bg-white text-indigo-600 shadow-xs"
-                        : "text-slate-500 hover:text-slate-900 hover:bg-slate-100/50"
+                        ? "bg-white text-zinc-900 shadow-sm"
+                        : "text-zinc-600 hover:text-zinc-900"
                     }`}
                   >
                     Suppression
@@ -129,32 +146,37 @@ export const Header: React.FC<HeaderProps> = ({
             </nav>
           </div>
 
-          {/* Right Action: Clean Persona Switcher & Profile (No ugly black bar!) */}
+          {/* Right Action: Clean Persona Switcher */}
           <div className="relative">
             <button
               onClick={() => setShowPersonaMenu(!showPersonaMenu)}
-              className="flex items-center gap-3 p-1.5 pr-3.5 rounded-full bg-slate-50 hover:bg-slate-100 border border-slate-200/70 transition-all text-left"
+              className="flex items-center gap-2.5 p-1 pr-3 rounded-lg bg-zinc-50 hover:bg-zinc-100 border border-zinc-200 transition-colors text-left"
             >
-              <div className="w-8 h-8 rounded-full overflow-hidden border border-white shadow-xs shrink-0">
-                <img src={currentUser.avatar} alt={currentUser.name} className="w-full h-full object-cover" />
-              </div>
+              <img
+                src={currentUser.avatar}
+                alt={currentUser.name}
+                className="w-7 h-7 rounded-md object-cover border border-zinc-200 shrink-0"
+              />
               <div className="hidden sm:block">
-                <div className="text-xs font-bold text-slate-800 leading-tight">
+                <div className="text-xs font-semibold text-zinc-900 leading-tight">
                   {currentUser.name.split(" ")[0]}
                 </div>
-                <div className="text-[10px] text-slate-400 capitalize font-medium">
+                <div className="text-[10px] text-zinc-500 capitalize">
                   {currentUser.role}
                 </div>
               </div>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
             </button>
 
             {/* Persona Dropdown Menu */}
             {showPersonaMenu && (
-              <div className="absolute right-0 mt-2 w-64 bg-white rounded-2xl shadow-xl border border-slate-100 p-2 z-50 animate-in fade-in zoom-in-95 duration-100">
-                <div className="px-3 py-2 border-b border-slate-50 mb-1">
-                  <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+              <div className="absolute right-0 mt-2 w-72 bg-white rounded-xl shadow-xl border border-zinc-200 p-2 z-50">
+                <div className="px-3 py-2 border-b border-zinc-100 mb-1">
+                  <div className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
                     Switch Testing Persona
+                  </div>
+                  <div className="text-[10px] text-zinc-400">
+                    Switch between Admin, Manager, and Rep perspectives
                   </div>
                 </div>
 
@@ -168,20 +190,27 @@ export const Header: React.FC<HeaderProps> = ({
                           onSwitchUser(u);
                           setShowPersonaMenu(false);
                         }}
-                        className={`w-full flex items-center justify-between p-2 rounded-xl text-xs font-medium transition-all ${
+                        className={`w-full flex items-center justify-between p-2 rounded-lg text-xs transition-colors ${
                           isSelected
-                            ? "bg-indigo-50 text-indigo-700 font-bold"
-                            : "text-slate-700 hover:bg-slate-50"
+                            ? "bg-zinc-100 text-zinc-900 font-semibold"
+                            : "text-zinc-700 hover:bg-zinc-50 font-normal"
                         }`}
                       >
                         <div className="flex items-center gap-2.5">
-                          <img src={u.avatar} alt={u.name} className="w-7 h-7 rounded-full object-cover" />
+                          <img
+                            src={u.avatar}
+                            alt={u.name}
+                            className="w-7 h-7 rounded-md object-cover shrink-0 border border-zinc-200"
+                          />
                           <div className="text-left">
-                            <div className="leading-tight">{u.name}</div>
-                            <div className="text-[10px] text-slate-400 capitalize">{u.role}</div>
+                            <div className="leading-tight text-zinc-900 font-medium">{u.name}</div>
+                            <div className="text-[10px] text-zinc-500 capitalize">
+                              {u.role === "manager" ? "Manager" : u.role}
+                              {u.teamName && ` • ${u.teamName.split(" ")[0]}`}
+                            </div>
                           </div>
                         </div>
-                        {isSelected && <Check className="w-4 h-4 text-indigo-600" />}
+                        {isSelected && <Check className="w-3.5 h-3.5 text-zinc-900 shrink-0" />}
                       </button>
                     );
                   })}
