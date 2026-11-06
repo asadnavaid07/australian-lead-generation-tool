@@ -26,6 +26,8 @@ export async function GET() {
       role: u.role as UserRole,
       avatar: u.avatar,
       status: u.status as "active" | "suspended",
+      teamName: u.teamName || undefined,
+      managerId: u.managerId || undefined,
       quota: {
         low: { used: u.quotaLowUsed, total: u.quotaLowTotal },
         standard: { used: u.quotaStdUsed, total: u.quotaStdTotal },

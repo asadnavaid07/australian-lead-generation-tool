@@ -45,7 +45,9 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
     return allUsers.filter(
       (u) =>
         u.role === "member" &&
-        (u.managerId === currentManager.id || (currentManager.managedUserIds || []).includes(u.id))
+        (u.managerId === currentManager.id ||
+          (currentManager.teamName && u.teamName === currentManager.teamName) ||
+          (currentManager.managedUserIds || []).includes(u.id))
     );
   }, [allUsers, currentManager]);
 
