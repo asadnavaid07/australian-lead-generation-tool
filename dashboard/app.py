@@ -95,6 +95,13 @@ def load_leads_from_db():
                 lambda row: row["founder_role"] if (row["founder_name"] and str(row["founder_name"]).strip()) else "General Front-Desk",
                 axis=1,
             )
+            df_raw["is_mobile"] = df_raw["phone"].apply(
+                lambda p: bool(p and (str(p).startswith("+614") or str(p).startswith("04")))
+            )
+            df_raw["phone_display"] = df_raw.apply(
+                lambda row: f"📱 {row['phone']}" if row["is_mobile"] else (f"📞 {row['phone']}" if row["phone"] else "—"),
+                axis=1,
+            )
         return df_raw
 
 
@@ -138,8 +145,10 @@ founder_count = int((df["founder_name"].notna() & (df["founder_name"] != "")).su
 founder_pct = (founder_count / total_leads * 100) if total_leads else 0
 phone_pct = (df["phone_valid"] == True).mean() * 100
 email_pct = (df["email_published"].notna() & (df["email_published"] != "")).mean() * 100
+mobile_count = int(df["is_mobile"].sum()) if "is_mobile" in df else 0
+mobile_pct = (mobile_count / total_leads * 100) if total_leads else 0
 
-kpi1, kpi2, kpi3, kpi4 = st.columns(4)
+kpi1, kpi2, kpi3, kpi4, kpi5 = st.columns(5)
 with kpi1:
     st.metric("Total Businesses", f"{total_leads:,}")
 with kpi2:
@@ -148,6 +157,8 @@ with kpi3:
     st.metric("🎯 Direct Owners Found", f"{founder_count} ({founder_pct:.1f}%)")
 with kpi4:
     st.metric("Published Emails", f"{email_pct:.1f}%")
+with kpi5:
+    st.metric("📱 Personal Mobiles", f"{mobile_count} ({mobile_pct:.1f}%)")
 
 st.markdown("---")
 
@@ -174,6 +185,7 @@ selected_suburbs = st.sidebar.multiselect("Filter by Suburb", all_suburbs, defau
 
 # Boolean flags
 has_founder = st.sidebar.checkbox("🎯 Only Direct Owners / Founders (No Receptionists)", value=False)
+only_mobile = st.sidebar.checkbox("📱 Only Personal Direct Mobiles (+614...)", value=False)
 has_email = st.sidebar.checkbox("Has Published Email", value=False)
 has_licence = st.sidebar.checkbox("Has Contractors Licence", value=False)
 
@@ -226,6 +238,9 @@ if selected_entities:
 if has_founder:
     filtered_df = filtered_df[filtered_df["founder_name"].notna() & (filtered_df["founder_name"] != "")]
 
+if only_mobile:
+    filtered_df = filtered_df[filtered_df["is_mobile"] == True]
+
 if has_email:
     filtered_df = filtered_df[filtered_df["email_published"].notna() & (filtered_df["email_published"] != "")]
 
@@ -275,7 +290,7 @@ display_cols = [
     "decision_maker",
     "contact_type",
     "abn",
-    "phone",
+    "phone_display",
     "email_published",
     "suburb",
     "licence_number",
@@ -293,7 +308,7 @@ st.dataframe(
         "decision_maker": st.column_config.TextColumn("Decision Maker / Contact", width="medium"),
         "contact_type": st.column_config.TextColumn("Role / Position", width="small"),
         "abn": st.column_config.TextColumn("ABN (ATO Verified)"),
-        "phone": st.column_config.TextColumn("Phone"),
+        "phone_display": st.column_config.TextColumn("Phone (📱 Mobile / 📞 Landline)"),
         "email_published": st.column_config.TextColumn("Published Email"),
         "suburb": st.column_config.TextColumn("Suburb"),
         "licence_number": st.column_config.TextColumn("Licence #"),

@@ -28,6 +28,13 @@ AU_PHONE_REGEX = re.compile(
     r"\b13(?:[ -]?[0-9]){4}\b"
 )
 
+# Dedicated Australian personal mobile regex pattern:
+# Captures numbers starting with 04 (e.g. 0412 345 678, 0412-345-678)
+# and international +61 4 (e.g. +61 412 345 678, +61412345678).
+AU_MOBILE_REGEX = re.compile(
+    r"(?:\+?61\s?\(?0?\)?\s*4|04)(?:[ -]?[0-9]){8}\b"
+)
+
 
 def extract_emails_from_html(html_text: str, source_domain: Optional[str] = None) -> List[str]:
     """
@@ -105,7 +112,11 @@ def extract_phones_from_html(html_text: str) -> List[str]:
         if clean:
             candidates.add(clean)
 
-    # 2. Regex scan in text
+    # 2. Dedicated mobile regex scan (prioritized)
+    for match in AU_MOBILE_REGEX.findall(html_text):
+        candidates.add(match)
+
+    # 3. General AU phone regex scan
     for match in AU_PHONE_REGEX.findall(html_text):
         candidates.add(match)
 
@@ -114,6 +125,9 @@ def extract_phones_from_html(html_text: str) -> List[str]:
         norm = normalize_au_phone(raw)
         if norm and norm not in normalized_phones:
             normalized_phones.append(norm)
+
+    # Prioritize authentic Australian personal mobile numbers (+614...) at the front of the list
+    normalized_phones.sort(key=lambda p: 0 if p.startswith("+614") else 1)
 
     return normalized_phones
 

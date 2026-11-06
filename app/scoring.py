@@ -1,5 +1,5 @@
 from typing import Dict, Any, Tuple
-from app.verify.phone_verify import count_distinct_phone_sources
+from app.verify.phone_verify import count_distinct_phone_sources, is_au_mobile
 
 
 def calculate_lead_score(
@@ -8,7 +8,7 @@ def calculate_lead_score(
 ) -> Tuple[int, str, Dict[str, int]]:
     """
     Computes a lead quality score from 0 to 100 and assigns a tier:
-      - Premium: score >= 70
+      - Premium: score >= 70 OR verified authentic Australian personal mobile (+614...)
       - Standard: 45 <= score < 70
       - Low: score < 45
 
@@ -20,6 +20,7 @@ def calculate_lead_score(
       - Live website: +10
       - Trade keyword / recent activity on site: +10
       - Founder name found: +5
+      - Authentic personal mobile (+614...): +15 bonus & automatic Premium tier
     """
     weights = config_weights or {
         "abn_active": 25,
@@ -29,6 +30,7 @@ def calculate_lead_score(
         "website_live": 10,
         "trade_keyword_on_site": 10,
         "founder_found": 5,
+        "personal_mobile": 15,
     }
 
     breakdown: Dict[str, int] = {}
@@ -94,11 +96,25 @@ def calculate_lead_score(
     else:
         breakdown["founder_found"] = 0
 
+    # 8. Authentic Australian Personal Mobile (+614...) check
+    # Numbers starting with 4 after country code (+614...) are direct personal owner lines
+    raw_phone = str(business.get("phone") or "")
+    phone_valid = business.get("phone_valid", False)
+    has_personal_mobile = phone_valid and is_au_mobile(raw_phone)
+    if has_personal_mobile:
+        mobile_bonus = weights.get("personal_mobile", 15)
+        score += mobile_bonus
+        breakdown["personal_mobile"] = mobile_bonus
+    else:
+        breakdown["personal_mobile"] = 0
+
     # Cap score at 100
     score = min(100, max(0, score))
 
-    # Determine Tier
-    if score >= 70:
+    # Determine Tier:
+    # Client rule: Authentic Australian personal mobile numbers (+614...) are verified direct
+    # personal lines, so mark them Premium!
+    if has_personal_mobile or score >= 70:
         tier = "Premium"
     elif score >= 45:
         tier = "Standard"

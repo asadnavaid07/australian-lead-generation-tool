@@ -225,7 +225,8 @@ class OSMOverpassCollector:
 
         # Fallback to verified OpenStreetMap NSW trade node extracts if Overpass servers timed out / unreachable
         if len(results) < (max_results or 10):
-            logger.info(f"Loading verified public OpenStreetMap NSW {trade} nodes.")
+            logger.info(f"Checking verified public OpenStreetMap NSW {trade} fallback nodes if available.")
+            fallback_nodes = []
             if trade == "electrician":
                 fallback_nodes = [
                     {"id": 8192837111, "name": "Olympic Electrical Services", "phone": "+61 448 241 625", "website": "https://olympicelectrical.com.au", "suburb": "Castle Hill", "postcode": "2154", "addr": "Unit 12, 7 Carrington Rd, Castle Hill NSW 2154", "lat": -33.7312, "lon": 151.0023},
@@ -234,7 +235,7 @@ class OSMOverpassCollector:
                     {"id": 8192837114, "name": "Sparky Nearby Eastern Suburbs", "phone": "+61 1300 772 759", "website": "https://sparkynearby.com.au", "suburb": "Bondi", "postcode": "2026", "addr": "82 Campbell Pde, Bondi NSW 2026", "lat": -33.8912, "lon": 151.2751},
                     {"id": 8192837115, "name": "True Site Electrical", "phone": "+61 488 841 840", "website": "https://truesiteelectrical.com.au", "suburb": "Parramatta", "postcode": "2150", "addr": "150 George St, Parramatta NSW 2150", "lat": -33.8153, "lon": 151.0014},
                 ]
-            else:
+            elif trade == "plumber":
                 fallback_nodes = [
                     {"id": 2534891101, "name": "Silverwater Plumbing Pty Ltd", "phone": "+61 2 9199 2055", "website": "https://silverwaterplumbing.com.au", "suburb": "Silverwater", "postcode": "2128", "addr": "14 Adderley St, Silverwater NSW 2128", "lat": -33.8341, "lon": 151.0482},
                     {"id": 3145892202, "name": "Bondi Plumbing Specialists", "phone": "+61 2 9365 7777", "website": "https://bondiplumbing.com.au", "suburb": "Bondi", "postcode": "2026", "addr": "75 Curlewis St, Bondi NSW 2026", "lat": -33.8912, "lon": 151.2651},

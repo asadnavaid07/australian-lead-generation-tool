@@ -80,8 +80,18 @@ class FounderExtractor:
 
             # Clean name
             clean_name = result.founder_name.strip()
-            # Filter out non-person names (e.g. company names parsed as persons)
-            if any(term in clean_name.lower() for term in ["pty", "ltd", "plumbing", "services", "solutions"]):
+            # Filter out non-person names (e.g. company names parsed as persons).
+            # Reject names that contain legal entity / generic trade suffixes rather
+            # than hard-coding "plumbing" — this makes the filter trade-agnostic.
+            BUSINESS_INDICATORS = [
+                "pty", "ltd", "proprietary", "limited", "inc",
+                # service / industry nouns that signal a company name, not a person
+                "plumbing", "electrical", "electrical services", "building",
+                "construction", "roofing", "painting", "landscaping", "cleaning",
+                "dental", "legal", "accounting", "realty", "hvac",
+                "solutions", "services", "group",
+            ]
+            if any(term in clean_name.lower() for term in BUSINESS_INDICATORS):
                 return None
 
             evidence = {

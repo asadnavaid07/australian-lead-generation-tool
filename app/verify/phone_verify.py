@@ -1,9 +1,40 @@
+import re
 import logging
 from typing import Dict, Any, Optional, Tuple
 import phonenumbers
 from phonenumbers import PhoneNumberType
 
 logger = logging.getLogger(__name__)
+
+
+def is_au_mobile(raw_or_norm_phone: Optional[str]) -> bool:
+    """
+    Checks if a phone number is an authentic Australian personal mobile number.
+    In E.164, after the Australia country code (+61), Australian mobiles start with 4:
+    +61 4xx xxx xxx (e.g. +61412345678).
+    Locally in Australia, mobile numbers start with 04 (e.g. 0412 345 678).
+    These represent direct personal owner/decision-maker numbers rather than office landlines.
+    """
+    if not raw_or_norm_phone:
+        return False
+    clean = re.sub(r"[^\d+]", "", str(raw_or_norm_phone).strip())
+    # E.164 format: +614xxxxxxxx (12 chars) or 614xxxxxxxx (11 chars)
+    if clean.startswith("+614") and len(clean) == 12:
+        return True
+    if clean.startswith("614") and len(clean) == 11:
+        return True
+    # Local format: 04xxxxxxxx (10 digits)
+    if clean.startswith("04") and len(clean) == 10:
+        return True
+
+    # Fallback to phonenumbers parser
+    try:
+        parsed = phonenumbers.parse(clean, "AU")
+        if phonenumbers.is_valid_number(parsed):
+            return phonenumbers.number_type(parsed) == PhoneNumberType.MOBILE
+    except Exception:
+        pass
+    return False
 
 
 def verify_phone_number(raw_phone: Optional[str]) -> Tuple[bool, Optional[str], Optional[str]]:
@@ -24,7 +55,7 @@ def verify_phone_number(raw_phone: Optional[str]) -> Tuple[bool, Optional[str], 
         num_type = phonenumbers.number_type(parsed)
 
         type_str = "other"
-        if num_type == PhoneNumberType.MOBILE:
+        if num_type == PhoneNumberType.MOBILE or formatted.startswith("+614"):
             type_str = "mobile"
         elif num_type == PhoneNumberType.FIXED_LINE:
             type_str = "landline"

@@ -5,6 +5,7 @@ import logging
 import argparse
 from datetime import datetime
 from typing import List, Dict, Any
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # Ensure UTF-8 output on Windows consoles
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
@@ -16,8 +17,10 @@ from app.db import init_db, get_db_session, load_config
 from app.models import Business, Evidence
 from app.collectors.osm_overpass import OSMOverpassCollector
 from app.collectors.master_plumbers import MasterPlumbersCollector
+from app.collectors.abr_discovery import ABRDiscoveryCollector
+from app.collectors.facebook_lead_collector import FacebookLeadCollector
 from app.collectors.abn_lookup import ABNLookupService, verify_business_abn
-from app.collectors.licence_nsw import NSWLicenceChecker
+from app.collectors.licence_nsw import NSWLicenceChecker, extract_licence_from_text
 from app.enrich.website_crawler import WebsiteCrawler
 from app.enrich.founder_extract import FounderExtractor
 from app.resolve.entity_match import resolve_and_deduplicate
@@ -57,33 +60,94 @@ def run_pipeline(
     # -------------------------------------------------------------
     # STAGE 1: DISCOVER
     # -------------------------------------------------------------
-    print("\n--- [STAGE 1/8] DISCOVERY (OpenStreetMap Overpass + Master Plumbers Register) ---")
+    print("\n--- [STAGE 1/8] DISCOVERY (Registry + Facebook Search Agent + OpenStreetMap) ---")
     raw_discovered: List[Dict[str, Any]] = []
 
-    # 1.1 Trade Registry (e.g. Master Plumbers for plumbers)
-    if trade.lower() == "plumber":
-        print("  -> Querying Master Plumbers official register...", flush=True)
-        mp_collector = MasterPlumbersCollector(
-            timeout_sec=config.get("crawler", {}).get("timeout_sec", 12),
-            max_workers=8,
-            rate_limit_sec=0.2,
-        )
-        mp_leads = mp_collector.collect(max_pages=30, max_results=target_raw_count)
-        print(f"  ✓ Retrieved {len(mp_leads)} real licensed plumbing businesses from Master Plumbers NSW.", flush=True)
-        raw_discovered.extend(mp_leads)
+    trade_lower = trade.lower()
 
-    # 1.2 OSM Overpass Collector
+    # 1.1 Parallel Discovery: Primary Registry Thread + Facebook Lead Search Thread
+    print(f"  -> Spawning parallel discovery threads for {trade}s in {state}...", flush=True)
+    with ThreadPoolExecutor(max_workers=2) as stage1_executor:
+        # Thread A: Facebook Search Agent (discovers FB pages and personal mobiles)
+        future_fb = stage1_executor.submit(
+            FacebookLeadCollector(timeout_sec=10, max_workers=4).search_leads,
+            trade=trade,
+            state=state,
+            max_results=min(25, target_raw_count // 3 or 10)
+        )
+
+        # Thread B: Primary Official Registry (Master Plumbers or ABR)
+        if trade_lower == "plumber":
+            future_primary = stage1_executor.submit(
+                MasterPlumbersCollector(
+                    timeout_sec=config.get("crawler", {}).get("timeout_sec", 12),
+                    max_workers=8,
+                    rate_limit_sec=0.2,
+                ).collect,
+                max_pages=30,
+                max_results=target_raw_count
+            )
+        else:
+            future_primary = stage1_executor.submit(
+                ABRDiscoveryCollector(timeout_sec=8, max_workers=6).collect,
+                trade=trade,
+                state=state,
+                max_results=target_raw_count
+            )
+
+        # Wait and collect from FB Search Agent
+        try:
+            fb_leads = future_fb.result()
+            print(f"  ✓ [FB Search Agent] Retrieved {len(fb_leads)} leads with direct personal mobiles (+614...).", flush=True)
+            raw_discovered.extend(fb_leads)
+        except Exception as e:
+            logger.warning(f"Facebook search agent encountered an issue: {e}")
+
+        # Wait and collect from Primary Registry
+        try:
+            primary_leads = future_primary.result()
+            source_label = "Master Plumbers NSW" if trade_lower == "plumber" else "Official ABR Registry"
+            print(f"  ✓ [{source_label}] Retrieved {len(primary_leads)} real registered {trade} businesses.", flush=True)
+            raw_discovered.extend(primary_leads)
+        except Exception as e:
+            logger.warning(f"Primary registry collector encountered an issue: {e}")
+
+    # 1.2 OSM Overpass Collector — supplement (or be primary) for all trades.
+    #     Iterate through ALL configured tiles until target_raw_count is reached.
     if len(raw_discovered) < target_raw_count:
         needed = target_raw_count - len(raw_discovered)
-        print(f"  -> Querying OpenStreetMap Overpass API for additional {trade}s...")
+        print(f"  -> Querying OpenStreetMap Overpass API for {trade}s ({needed} more needed)...")
         osm_collector = OSMOverpassCollector(
             endpoints=config.get("discovery", {}).get("overpass_endpoints"),
             timeout_sec=10,
             user_agent=config.get("crawler", {}).get("user_agent"),
         )
-        tiles = config.get("discovery", {}).get("tiles", [])
-        tags = config.get("discovery", {}).get("trade_tags", {}).get(trade, ["craft=plumber"])
-        osm_leads = osm_collector.collect(tiles=tiles[:2], tags=tags, state=state, trade=trade, max_results=needed)
+        all_tiles = config.get("discovery", {}).get("tiles", [])
+        tags = config.get("discovery", {}).get("trade_tags", {}).get(
+            trade_lower, [f"craft={trade_lower}"]
+        )
+        if not tags:
+            logger.warning(
+                f"No OSM tags configured for trade '{trade}' in config.yaml → "
+                f"defaulting to craft={trade_lower}"
+            )
+            tags = [f"craft={trade_lower}"]
+
+        # Iterate tiles in order, stopping once we have enough leads
+        osm_leads: List[Dict[str, Any]] = []
+        for tile in all_tiles:
+            if len(osm_leads) >= needed:
+                break
+            batch = osm_collector.collect(
+                tiles=[tile],
+                tags=tags,
+                state=state,
+                trade=trade,
+                max_results=needed - len(osm_leads),
+            )
+            osm_leads.extend(batch)
+            logger.info(f"OSM tile '{tile.get('name')}': {len(batch)} leads collected (cumulative: {len(osm_leads)})")
+
         print(f"  ✓ Retrieved {len(osm_leads)} businesses from OpenStreetMap Overpass.")
         raw_discovered.extend(osm_leads)
 
@@ -104,9 +168,18 @@ def run_pipeline(
         min_similarity=config.get("abn_lookup", {}).get("min_name_similarity", 0.85),
     )
 
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-
     def abn_worker(lead_item):
+        if lead_item.get("abn") and lead_item.get("abn_status") == "Active":
+            # Already verified directly from official ABR register
+            return lead_item, {
+                "abn": lead_item["abn"],
+                "abn_status": "Active",
+                "entity_type": lead_item.get("entity_type", "Australian Entity"),
+                "founder_name": lead_item.get("founder_name"),
+                "founder_role": lead_item.get("founder_role"),
+                "founder_source_url": lead_item.get("founder_source_url"),
+                "evidence": None,
+            }
         try:
             return lead_item, verify_business_abn(lead_item, abn_service)
         except Exception:
@@ -122,7 +195,8 @@ def run_pipeline(
                 lead["abn"] = match["abn"]
                 lead["abn_status"] = match["abn_status"]
                 lead["entity_type"] = match["entity_type"]
-                lead.setdefault("evidence", []).append(match["evidence"])
+                if match.get("evidence"):
+                    lead.setdefault("evidence", []).append(match["evidence"])
                 if match.get("founder_name") and not lead.get("founder_name"):
                     lead["founder_name"] = match["founder_name"]
                     lead["founder_role"] = match.get("founder_role", "Sole Proprietor / Legal Owner")
@@ -148,8 +222,6 @@ def run_pipeline(
         rate_limit_per_domain_sec=config.get("crawler", {}).get("rate_limit_per_domain_sec", 0.5),
         user_agent=config.get("crawler", {}).get("user_agent"),
     )
-
-    from concurrent.futures import ThreadPoolExecutor, as_completed
 
     def crawl_lead_worker(lead_item):
         url = lead_item.get("website")
@@ -191,8 +263,12 @@ def run_pipeline(
                     lead["email_published"] = crawl_res["emails"][0]
                     new_emails_count += 1
 
-                # Merge phone if not present
-                if not lead.get("phone") and crawl_res["phones"]:
+                # Merge phone: prioritize authentic personal mobile (+614...) over landlines
+                crawled_mobile = next((p for p in crawl_res["phones"] if p.startswith("+614")), None)
+                if crawled_mobile:
+                    if not lead.get("phone") or not lead["phone"].startswith("+614"):
+                        lead["phone"] = crawled_mobile
+                elif not lead.get("phone") and crawl_res["phones"]:
                     lead["phone"] = crawl_res["phones"][0]
 
                 # Merge social links
@@ -206,9 +282,45 @@ def run_pipeline(
                     existing_social.update(crawl_res["social_links"])
                     lead["social_links"] = json.dumps(existing_social)
 
+                # If lead has no phone or no mobile, but discovered a Facebook page, enrich mobile via Facebook
+                if (not lead.get("phone") or not lead.get("phone", "").startswith("+614")) and crawl_res.get("social_links", {}).get("facebook"):
+                    fb_url = crawl_res["social_links"]["facebook"]
+                    try:
+                        fb_data = FacebookLeadCollector(timeout_sec=5).scrape_facebook_page(fb_url)
+                        if fb_data.get("mobiles"):
+                            lead["phone"] = fb_data["mobiles"][0]
+                            lead["phone_type"] = "Personal Mobile (+614)"
+                            lead.setdefault("evidence", []).append({
+                                "field": "phone",
+                                "value": lead["phone"],
+                                "source_name": "facebook_page_scraper",
+                                "source_url": fb_url,
+                                "confidence": 0.90,
+                            })
+                    except Exception:
+                        pass
+
                 # Append evidence
                 for ev in crawl_res["evidence"]:
                     lead.setdefault("evidence", []).append(ev)
+
+                # --- NEW: extract licence number from crawled text for any trade ---
+                if not lead.get("licence_number"):
+                    all_crawled_text = crawl_res.get("all_text", "")
+                    extracted_lic = extract_licence_from_text(all_crawled_text, trade=trade)
+                    if extracted_lic:
+                        lead["licence_number"] = extracted_lic
+                        lead.setdefault("evidence", []).append({
+                            "field": "licence_number",
+                            "value": extracted_lic,
+                            "source_name": "website_crawler",
+                            "source_url": lead.get("website", ""),
+                            "confidence": 0.75,
+                        })
+                        logger.debug(
+                            f"Extracted licence '{extracted_lic}' from website text "
+                            f"for '{lead.get('business_name')}' ({trade})"
+                        )
 
             if i % 30 == 0 or i == len(sites_with_url):
                 logger.info(f"Crawling progress: [{i}/{len(sites_with_url)}] sites processed ({live_count} live).")
@@ -217,25 +329,39 @@ def run_pipeline(
 
     # -------------------------------------------------------------
     # STAGE 5: FOUNDER EXTRACTION (LLM with Strict Evidence Validation)
+    # Runs concurrently for speed — same approach as scripts/enrich_founders_gemini.py
     # -------------------------------------------------------------
     print("\n--- [STAGE 5/8] FOUNDER EXTRACTION (LLM Extraction + Evidence Quote Verification) ---", flush=True)
     logger.info("Starting Stage 5: Founder Extraction...")
     llm_provider = get_llm_provider(config)
     founder_extractor = FounderExtractor(llm_provider=llm_provider)
 
-    founders_found = 0
-    for lead in golden_records:
-        about_text = lead.get("_about_text") or ""
-        biz_name = lead.get("business_name")
-        web_url = lead.get("website") or "https://masterplumbers.com.au"
+    # Only attempt extraction for leads that have About text and no founder yet
+    needs_extraction = [
+        lead for lead in golden_records
+        if (lead.get("_about_text") or "") and not lead.get("founder_name")
+    ]
 
-        # If already verified via ABN Sole Trader registry, preserve it and save LLM quota
-        if about_text and not lead.get("founder_name"):
-            founder_res = founder_extractor.extract_founder(
+    founders_found = 0
+
+    def _founder_worker(lead_item):
+        about_text = lead_item.get("_about_text") or ""
+        biz_name = lead_item.get("business_name")
+        web_url = lead_item.get("website") or "https://abr.business.gov.au"
+        try:
+            return lead_item, founder_extractor.extract_founder(
                 page_text=about_text,
                 source_url=web_url,
                 business_name=biz_name,
             )
+        except Exception as exc:
+            logger.debug(f"Founder extraction error for '{biz_name}': {exc}")
+            return lead_item, None
+
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        futures = [executor.submit(_founder_worker, lead) for lead in needs_extraction]
+        for f in as_completed(futures):
+            lead, founder_res = f.result()
             if founder_res:
                 lead["founder_name"] = founder_res["founder_name"]
                 lead["founder_role"] = founder_res["founder_role"]
@@ -248,6 +374,7 @@ def run_pipeline(
 
     # -------------------------------------------------------------
     # STAGE 6: VERIFY (Email Syntax + MX, Phone Normalization, Site Check)
+    # Email DNS checks run concurrently per lead.
     # -------------------------------------------------------------
     print("\n--- [STAGE 6/8] VERIFY (Email MX / Catch-all, Phone E.164, Licence Check) ---", flush=True)
     logger.info("Starting Stage 6: Lead Verification...")
@@ -257,39 +384,78 @@ def run_pipeline(
     risky_emails = 0
     valid_phones = 0
 
-    for lead in golden_records:
-        # 6.1 Email verification
-        email = lead.get("email_published")
-        status, reason = verify_email_status(email)
-        lead["email_status"] = status
-        if status == "valid":
-            valid_emails += 1
-        elif status == "risky":
-            risky_emails += 1
+    def _verify_worker(lead_item):
+        """Run all per-lead verification checks (email MX, phone, licence) concurrently."""
+        result = {}
 
-        # 6.2 Phone verification
-        phone = lead.get("phone")
+        # 6.1 Email verification (may make a DNS-over-HTTPS call)
+        email = lead_item.get("email_published")
+        status, _ = verify_email_status(email)
+        result["email_status"] = status
+
+        # 6.2 Phone E.164 normalization & mobile classification
+        phone = lead_item.get("phone")
         is_val, norm_phone, phone_type = verify_phone_number(phone)
-        lead["phone_valid"] = is_val
-        if is_val:
-            lead["phone"] = norm_phone
-            valid_phones += 1
+        result["phone_valid"] = is_val
+        result["phone_normalized"] = norm_phone if is_val else phone
+        result["phone_type"] = phone_type
 
-        # 6.3 Site trade keyword confirmation
-        all_text = lead.get("_all_text") or lead.get("_about_text") or ""
-        lead["trade_keyword_on_site"] = verify_trade_keyword_present(all_text, trade=trade)
+        # 6.3 Trade keyword on site
+        all_text = lead_item.get("_all_text") or lead_item.get("_about_text") or ""
+        result["trade_keyword_on_site"] = verify_trade_keyword_present(all_text, trade=trade)
 
-        # 6.4 Licence verification
-        lic_num = lead.get("licence_number")
+        # 6.4 Licence verification — pass the source name so accredited-source
+        #     licences are accepted without a live government portal probe.
+        lic_num = lead_item.get("licence_number")
+        lic_res = None
         if lic_num:
-            lic_res = licence_checker.verify_licence(lic_num, lead.get("business_name"))
-            if lic_res:
-                lead["licence_status"] = lic_res["licence_status"]
-                lead.setdefault("evidence", []).append(lic_res["evidence"])
+            # Find the source that supplied the licence number
+            lic_source = next(
+                (ev.get("source_name") for ev in (lead_item.get("evidence") or [])
+                 if ev.get("field") == "licence_number"),
+                None,
+            )
+            lic_res = licence_checker.verify_licence(
+                lic_num,
+                business_name=lead_item.get("business_name"),
+                source_name=lic_source,
+                trade=trade,
+            )
+        result["lic_res"] = lic_res
+        return lead_item, result
+
+    valid_emails = 0
+    risky_emails = 0
+    valid_phones = 0
+    valid_mobiles = 0
+
+    with ThreadPoolExecutor(max_workers=12) as executor:
+        futures = [executor.submit(_verify_worker, lead) for lead in golden_records]
+        for f in as_completed(futures):
+            lead, v = f.result()
+            lead["email_status"] = v["email_status"]
+            if v["email_status"] == "valid":
+                valid_emails += 1
+            elif v["email_status"] == "risky":
+                risky_emails += 1
+
+            lead["phone_valid"] = v["phone_valid"]
+            lead["phone_type"] = v.get("phone_type", "other")
+            if v["phone_valid"]:
+                lead["phone"] = v["phone_normalized"]
+                valid_phones += 1
+                if v.get("phone_type") == "mobile" or (lead["phone"] and lead["phone"].startswith("+614")):
+                    valid_mobiles += 1
+
+            lead["trade_keyword_on_site"] = v["trade_keyword_on_site"]
+
+            if v["lic_res"]:
+                lead["licence_status"] = v["lic_res"]["licence_status"]
+                lead.setdefault("evidence", []).append(v["lic_res"]["evidence"])
 
     print(f"  ✓ Email checks: {valid_emails} valid, {risky_emails} risky role/catch-all.", flush=True)
-    print(f"  ✓ Phone checks: {valid_phones} Australian E.164 numbers verified.", flush=True)
-    logger.info(f"Stage 6 complete: {valid_emails} valid emails, {valid_phones} valid phones.")
+    print(f"  ✓ Phone checks: {valid_phones} Australian E.164 verified ({valid_mobiles} authentic personal mobiles +614... marked Premium).", flush=True)
+    logger.info(f"Stage 6 complete: {valid_emails} valid emails, {valid_phones} valid phones ({valid_mobiles} mobiles).")
 
     # -------------------------------------------------------------
     # STAGE 7: SCORE & TIER

@@ -125,9 +125,11 @@ class RuleBasedFallbackProvider(LLMProvider):
 
     STOP_WORDS = {
         "or", "and", "the", "with", "of", "for", "in", "to", "is", "was", "has", "our", "your",
-        "responsibility", "satisfaction", "company", "co", "plumber", "plumbing", "service",
-        "services", "manager", "team", "family", "personal", "director", "licensed", "owner",
-        "property", "comes", "worked", "part", "head", "strata", "australia", "sydney"
+        "responsibility", "satisfaction", "company", "co", "service", "services",
+        "manager", "team", "family", "personal", "licensed", "property", "comes",
+        "worked", "part", "head", "strata", "australia", "sydney",
+        # Trade-generic stop words (applicable across all trades)
+        "director", "owner",
     }
 
     FOUNDER_PATTERNS = [
@@ -186,8 +188,41 @@ class RuleBasedFallbackProvider(LLMProvider):
 
         elif schema_cls == TradeClassification:
             lower = prompt.lower()
-            is_trade = any(w in lower for w in ["plumb", "gasfit", "drain", "hot water", "pipe"])
-            return schema_cls(is_match=is_trade, matched_trade="plumber" if is_trade else None, confidence=0.95)
+            # Build a broad multi-trade keyword set so the fallback works for
+            # electricians, builders, dentists, etc. — not just plumbers.
+            _TRADE_SIGNALS = {
+                "plumber":          ["plumb", "gasfit", "drain", "hot water", "pipe", "tap", "toilet"],
+                "electrician":      ["electric", "wiring", "switchboard", "lighting", "circuit"],
+                "builder":          ["builder", "construction", "renovation", "carpentry", "home build"],
+                "roofer":           ["roof", "roofing", "gutter", "colorbond"],
+                "painter":          ["paint", "coating", "decorator"],
+                "mechanic":         ["mechanic", "auto repair", "car service", "tyre", "roadworthy"],
+                "locksmith":        ["locksmith", "key cutting", "deadbolt", "rekeying"],
+                "landscaper":       ["landscap", "garden", "lawn", "turf", "irrigation"],
+                "solar":            ["solar", "photovoltaic", "battery storage", "grid connect"],
+                "dentist":          ["dental", "dentist", "teeth", "orthodont", "crown"],
+                "physiotherapist":  ["physio", "rehabilitation", "musculoskeletal"],
+                "optometrist":      ["optometrist", "eye test", "glasses", "vision"],
+                "accountant":       ["accountant", "tax return", "bookkeeping", "bas", "cpa"],
+                "lawyer":           ["lawyer", "solicitor", "conveyancing", "litigation"],
+                "real_estate":      ["real estate", "property management", "appraisal", "auction"],
+                "cleaner":          ["cleaning service", "bond clean", "carpet clean"],
+                "tiler":            ["tiling", "ceramic", "porcelain tile"],
+                "plasterer":        ["plaster", "render", "cornice", "drywall"],
+                "concreter":        ["concret", "driveway", "footpath", "exposed aggregate"],
+                "hvac":             ["air conditioning", "hvac", "refrigeration", "split system"],
+            }
+            matched_trade = None
+            for trade_name, signals in _TRADE_SIGNALS.items():
+                if any(sig in lower for sig in signals):
+                    matched_trade = trade_name
+                    break
+            is_trade = matched_trade is not None
+            return schema_cls(
+                is_match=is_trade,
+                matched_trade=matched_trade,
+                confidence=0.90 if is_trade else 0.0,
+            )
 
         return None
 

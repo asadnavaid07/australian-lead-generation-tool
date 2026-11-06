@@ -125,6 +125,7 @@ def export_leads(
             "Address": lead.get("address"),
             "Phone": lead.get("phone"),
             "Phone Valid": lead.get("phone_valid", False),
+            "Phone Type": "Personal Mobile (+614)" if (lead.get("phone") or "").startswith("+614") else "Landline/Other",
             "Website": lead.get("website"),
             "Website Live": lead.get("website_live", False),
             "Email Published": lead.get("email_published"),

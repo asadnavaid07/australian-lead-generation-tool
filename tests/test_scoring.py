@@ -61,3 +61,19 @@ def test_low_lead_score():
     score, tier, breakdown = calculate_lead_score(lead)
     assert score < 45
     assert tier == "Low"
+
+
+def test_personal_mobile_marked_premium():
+    # As requested by client: authentic personal numbers starting with 4 after Australia code (+614...)
+    # are automatically elevated to Premium tier
+    lead = {
+        "business_name": "Authentic Tradie Direct Line",
+        "phone": "+61412345678",
+        "phone_valid": True,
+        "website_live": True,  # +10
+        "email_status": "none",
+        "trade_keyword_on_site": False,
+    }
+    score, tier, breakdown = calculate_lead_score(lead)
+    assert tier == "Premium"
+    assert breakdown.get("personal_mobile") == 15

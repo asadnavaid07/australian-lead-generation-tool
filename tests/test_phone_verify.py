@@ -1,5 +1,5 @@
 import pytest
-from app.verify.phone_verify import verify_phone_number, count_distinct_phone_sources
+from app.verify.phone_verify import verify_phone_number, count_distinct_phone_sources, is_au_mobile
 
 
 def test_australian_mobile_phone():
@@ -7,6 +7,17 @@ def test_australian_mobile_phone():
     assert is_valid is True
     assert norm == "+61412345678"
     assert p_type == "mobile"
+    assert is_au_mobile(norm) is True
+    assert is_au_mobile("0412 345 678") is True
+    assert is_au_mobile("+61 412 345 678") is True
+
+
+def test_australian_landline_not_mobile():
+    is_valid, norm, p_type = verify_phone_number("(02) 9894 9623")
+    assert is_valid is True
+    assert norm == "+61298949623"
+    assert p_type == "landline"
+    assert is_au_mobile(norm) is False
 
 
 def test_australian_landline_phone():

@@ -23,12 +23,56 @@ def extract_domain(url: Optional[str]) -> Optional[str]:
         return None
 
 
-def clean_biz_name(name: str) -> str:
-    """Normalize business name by removing corporate suffix words and punctuation."""
+def clean_biz_name(name: str, trade: str = "") -> str:
+    """
+    Normalize business name by removing corporate suffix words, punctuation,
+    and trade-specific noise words so fuzzy deduplication works across all
+    Australian small-business categories, not just plumbing.
+    """
     if not name:
         return ""
     clean = re.sub(r"[^\w\s]", " ", name.lower())
-    clean = re.sub(r"\b(pty|ltd|proprietary|limited|co|services|plumbing)\b", "", clean)
+
+    # Always strip legal entity suffixes
+    clean = re.sub(
+        r"\b(pty|ltd|proprietary|limited|co|and|&)\b", "", clean
+    )
+
+    # Strip generic service words that appear in many business names
+    clean = re.sub(
+        r"\b(services|solutions|group|australia|australian|nsw|sydney)\b", "", clean
+    )
+
+    # Strip the target trade word itself so "Bondi Plumbing" and "Bondi" can still match
+    if trade:
+        trade_key = trade.strip().lower().replace("_", " ")
+        clean = re.sub(rf"\b{re.escape(trade_key)}\b", "", clean)
+        # Also strip common trade synonyms / variants
+        _TRADE_SYNONYMS = {
+            "plumber": ["plumbing", "plumber", "gasfitter", "drainer"],
+            "electrician": ["electrical", "electrician", "electric"],
+            "builder": ["building", "builder", "construction", "carpentry"],
+            "roofer": ["roofing", "roofer"],
+            "painter": ["painting", "painter", "decorator"],
+            "mechanic": ["mechanical", "mechanic", "automotive"],
+            "locksmith": ["locksmith", "locksmithing"],
+            "landscaper": ["landscaping", "landscaper", "gardens", "garden"],
+            "solar": ["solar", "renewables"],
+            "dentist": ["dental", "dentist"],
+            "physiotherapist": ["physiotherapy", "physio"],
+            "optometrist": ["optical", "optometry", "optometrist"],
+            "accountant": ["accounting", "accountant", "accounts"],
+            "lawyer": ["legal", "law", "solicitor"],
+            "real_estate": ["realty", "real estate", "property"],
+            "cleaner": ["cleaning", "cleaner", "cleaners"],
+            "tiler": ["tiling", "tiler"],
+            "plasterer": ["plastering", "plasterer"],
+            "concreter": ["concreting", "concreter", "concrete"],
+            "hvac": ["hvac", "air conditioning", "refrigeration"],
+        }
+        for synonym in _TRADE_SYNONYMS.get(trade_key.replace(" ", "_"), []):
+            clean = re.sub(rf"\b{re.escape(synonym)}\b", "", clean)
+
     return re.sub(r"\s+", " ", clean).strip()
 
 
@@ -56,9 +100,11 @@ def calculate_match_score(rec1: Dict[str, Any], rec2: Dict[str, Any]) -> Tuple[b
         return True, "exact_abn_match"
 
     # 4. Fuzzy name + Postcode / Suburb
-    name1 = clean_biz_name(rec1.get("business_name") or "")
-    name2 = clean_biz_name(rec2.get("business_name") or "")
-    
+    # Pass the trade so trade-specific words are stripped before comparison
+    trade = rec1.get("trade", "") or rec2.get("trade", "")
+    name1 = clean_biz_name(rec1.get("business_name") or "", trade=trade)
+    name2 = clean_biz_name(rec2.get("business_name") or "", trade=trade)
+
     if name1 and name2:
         sim = fuzz.token_sort_ratio(name1, name2) / 100.0
         pc1 = str(rec1.get("postcode") or "").strip()
@@ -97,6 +143,12 @@ def merge_two_records(base_rec: Dict[str, Any], new_rec: Dict[str, Any]) -> Dict
     for f in fields_to_fill:
         if not merged.get(f) and new_rec.get(f):
             merged[f] = new_rec[f]
+
+    # Prioritize authentic Australian personal mobile (+614...) over general landlines
+    new_phone = new_rec.get("phone") or ""
+    base_phone = merged.get("phone") or ""
+    if new_phone.startswith("+614") and not base_phone.startswith("+614"):
+        merged["phone"] = new_phone
 
     # Combine evidence list
     base_evidence = list(merged.get("evidence") or [])
