@@ -56,6 +56,7 @@ export interface Lead {
   founder_source_url?: string;
   licence_number?: string;
   licence_status?: string;
+  notes?: string;
   score: number;
   tier: LeadTier;
   evidence: EvidenceRecord[];

@@ -27,6 +27,48 @@ export default function Home() {
   const [notes, setNotes] = useState<LeadNote[]>(MOCK_LEAD_NOTES);
   const [activeTab, setActiveTab] = useState<string>("manager-team");
 
+  // Initial Load & Sync from Next.js App Router Backend API
+  React.useEffect(() => {
+    fetch("/api/leads")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.leads && data.leads.length > 0) setLeads(data.leads);
+      })
+      .catch((err) => console.log("Leads fallback:", err));
+
+    fetch("/api/users")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.users && data.users.length > 0) {
+          setUsers(data.users);
+          const found = data.users.find((u: User) => u.id === currentUser.id);
+          if (found) setCurrentUser(found);
+        }
+      })
+      .catch((err) => console.log("Users fallback:", err));
+
+    fetch("/api/actions")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.actions && data.actions.length > 0) setUserActions(data.actions);
+      })
+      .catch((err) => console.log("Actions fallback:", err));
+
+    fetch("/api/notes")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.notes && data.notes.length > 0) setNotes(data.notes);
+      })
+      .catch((err) => console.log("Notes fallback:", err));
+
+    fetch("/api/suppression")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.suppressions && data.suppressions.length > 0) setSuppressions(data.suppressions);
+      })
+      .catch((err) => console.log("Suppression fallback:", err));
+  }, []);
+
   // Drawers and Modals
   const [evidenceLead, setEvidenceLead] = useState<Lead | null>(null);
 
@@ -77,6 +119,19 @@ export default function Home() {
     };
 
     setUserActions((prev) => [newAction, ...prev]);
+
+    // Sync to Next.js Backend API
+    fetch("/api/actions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        userId: currentUser.id,
+        userName: currentUser.name,
+        leadId: targetLead.id,
+        businessName: targetLead.business_name,
+        tier: targetLead.tier,
+      }),
+    }).catch(console.error);
 
     // 2. Deduct 1 from user's quota for that tier (if not admin)
     if (currentUser.role !== "admin") {
@@ -132,12 +187,27 @@ export default function Home() {
         return [newNote, ...prevNotes];
       }
     });
+
+    // Sync note to Next.js Backend API
+    fetch("/api/notes", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        leadId,
+        userId: currentUser.id,
+        content,
+        qualityTag,
+      }),
+    }).catch(console.error);
   };
 
   const handleDeleteNote = (leadId: number) => {
     setNotes((prevNotes) =>
       prevNotes.filter((n) => !(n.leadId === leadId && n.userId === currentUser.id))
     );
+    fetch(`/api/notes?leadId=${leadId}&userId=${currentUser.id}`, {
+      method: "DELETE",
+    }).catch(console.error);
   };
 
   // Manager / Admin: Assign lead to team representative
@@ -214,6 +284,11 @@ export default function Home() {
     setUserActions((prev) =>
       prev.map((act) => (act.id === actionId ? { ...act, outreachStatus: newStatus } : act))
     );
+    fetch("/api/actions", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ actionId, outreachStatus: newStatus }),
+    }).catch(console.error);
   };
 
   // Research & Token Deduction Handlers
@@ -277,6 +352,11 @@ export default function Home() {
         return u;
       })
     );
+    fetch("/api/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId }),
+    }).catch(console.error);
   };
 
   // Admin: Add simulated scraped leads

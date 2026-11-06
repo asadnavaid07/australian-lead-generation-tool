@@ -1,0 +1,164 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// 1. Master Leads Table
+model Lead {
+  id              Int            @id @default(autoincrement())
+  tier            String         // "Premium" | "Standard" | "Low"
+  score           Int            @default(0)
+  trade           String
+  state           String         @default("NSW")
+  suburb          String?
+  status          String         @default("active") // "active" | "archived" | "suppressed"
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  // 1-to-1 Relation with Small Business specifics
+  business        LeadBusiness?
+  
+  // Relations
+  evidence        Evidence[]
+  userActions     UserLeadAction[]
+  notes           LeadNote[]
+
+  @@index([trade])
+  @@index([tier])
+  @@index([suburb])
+  @@map("leads")
+}
+
+// 2. Specific Small Business Details Table (references Lead by lead_id)
+model LeadBusiness {
+  id                Int       @id @default(autoincrement())
+  leadId            Int       @unique @map("lead_id")
+  lead              Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  
+  businessName      String    @map("business_name")
+  tradingName       String?   @map("trading_name")
+  abn               String?
+  abnStatus         String?   @map("abn_status")
+  entityType        String?   @map("entity_type")
+  postcode          String?
+  address           String?
+  lat               Float?
+  lon               Float?
+  phone             String?
+  phoneValid        Boolean   @default(false) @map("phone_valid")
+  website           String?
+  websiteLive       Boolean   @default(false) @map("website_live")
+  emailPublished    String?   @map("email_published")
+  emailStatus       String?   @default("none") @map("email_status")
+  
+  // Direct Decision Maker
+  founderName       String?   @map("founder_name")
+  founderRole       String?   @map("founder_role")
+  founderSourceUrl  String?   @map("founder_source_url")
+  licenceNumber     String?   @map("licence_number")
+  licenceStatus     String?   @map("licence_status")
+  socialLinks       String?   @map("social_links")
+  notes             String?   // Internal business notes & observations
+  
+  firstSeen         DateTime? @map("first_seen")
+  lastVerified      DateTime? @map("last_verified")
+
+  @@index([businessName])
+  @@index([abn])
+  @@map("leads_business")
+}
+
+// 3. AI Provenance & Evidence Records
+model Evidence {
+  id             Int       @id @default(autoincrement())
+  leadId         Int       @map("lead_id")
+  lead           Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  
+  field          String
+  value          String?
+  sourceName     String    @map("source_name")
+  sourceUrl      String?   @map("source_url")
+  retrievedAt    DateTime? @map("retrieved_at")
+  confidence     Float?
+  verbatimQuote  String?   @map("verbatim_quote")
+
+  @@index([leadId])
+  @@map("evidence")
+}
+
+// 4. Client Users & Monthly Allowance Quotas
+model User {
+  id              String           @id // "user_alex", "user_sarah", etc.
+  name            String
+  email           String           @unique
+  role            String           @default("member") // "admin" | "manager" | "member"
+  avatar          String
+  status          String           @default("active") // "active" | "suspended"
+  teamName        String?          @map("team_name")
+  managerId       String?          @map("manager_id")
+  
+  quotaLowUsed    Int              @default(0) @map("quota_low_used")
+  quotaLowTotal   Int              @default(50) @map("quota_low_total")
+  quotaStdUsed    Int              @default(0) @map("quota_std_used")
+  quotaStdTotal   Int              @default(10) @map("quota_std_total")
+  quotaPremUsed   Int              @default(0) @map("quota_prem_used")
+  quotaPremTotal  Int              @default(5) @map("quota_prem_total")
+  
+  joinedAt        DateTime         @default(now()) @map("joined_at")
+  lastActive      DateTime         @default(now()) @map("last_active")
+
+  actions         UserLeadAction[]
+  notes           LeadNote[]
+
+  @@map("users")
+}
+
+// 5. User Lead Actions (Claimed / Used Leads)
+model UserLeadAction {
+  id              String    @id @default(cuid())
+  userId          String    @map("user_id")
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  leadId          Int       @map("lead_id")
+  lead            Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  
+  businessName    String    @map("business_name")
+  tier            String
+  action          String    @default("used")
+  outreachStatus  String    @default("New") @map("outreach_status")
+  notes           String?
+  timestamp       DateTime  @default(now())
+
+  @@unique([userId, leadId])
+  @@map("user_lead_actions")
+}
+
+// 6. Spam Act / DNC Suppression List
+model Suppression {
+  id              Int       @id @default(autoincrement())
+  identifier      String    @unique // email, phone, or ABN
+  reason          String?
+  addedAt         DateTime  @default(now()) @map("added_at")
+
+  @@map("suppression")
+}
+
+// 7. Qualitative Rep Notes on Leads (1 note per user per lead)
+model LeadNote {
+  id          String   @id @default(cuid())
+  leadId      Int      @map("lead_id")
+  lead        Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  userId      String   @map("user_id")
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  content     String
+  qualityTag  String   @default("General") @map("quality_tag")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@unique([leadId, userId])
+  @@map("lead_notes")
+}
