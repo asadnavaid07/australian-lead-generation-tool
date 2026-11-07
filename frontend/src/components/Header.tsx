@@ -168,66 +168,65 @@ export const Header: React.FC<HeaderProps> = ({
               <ChevronDown className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
             </button>
 
-            {/* Persona Dropdown Menu */}
+            {/* Authenticated User Profile Menu */}
             {showPersonaMenu && (
-              <div className="absolute right-0 mt-2 w-72 bg-white rounded-xl shadow-xl border border-zinc-200 p-2 z-50">
-                <div className="px-3 py-2 border-b border-zinc-100 mb-1">
-                  <div className="text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
-                    Switch Testing Persona
-                  </div>
-                  <div className="text-[10px] text-zinc-400">
-                    Switch between Admin, Manager, and Rep perspectives
+              <div className="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-xl border border-zinc-200 p-3 z-50 animate-in fade-in zoom-in-98 duration-100">
+                {/* User Details */}
+                <div className="flex items-center gap-3 pb-3 border-b border-zinc-100">
+                  <img
+                    src={currentUser.avatar}
+                    alt={currentUser.name}
+                    className="w-10 h-10 rounded-full object-cover border border-zinc-200 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <div className="font-semibold text-zinc-900 text-xs truncate">
+                      {currentUser.name}
+                    </div>
+                    <div className="text-[11px] text-zinc-500 truncate">
+                      {currentUser.email}
+                    </div>
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  {allUsers.map((u) => {
-                    const isSelected = u.id === currentUser.id;
-                    return (
-                      <button
-                        key={u.id}
-                        onClick={() => {
-                          onSwitchUser(u);
-                          setShowPersonaMenu(false);
-                        }}
-                        className={`w-full flex items-center justify-between p-2 rounded-lg text-xs transition-colors ${
-                          isSelected
-                            ? "bg-zinc-100 text-zinc-900 font-semibold"
-                            : "text-zinc-700 hover:bg-zinc-50 font-normal"
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <img
-                            src={u.avatar}
-                            alt={u.name}
-                            className="w-7 h-7 rounded-md object-cover shrink-0 border border-zinc-200"
-                          />
-                          <div className="text-left">
-                            <div className="leading-tight text-zinc-900 font-medium">{u.name}</div>
-                            <div className="text-[10px] text-zinc-500 capitalize">
-                              {u.role === "manager" ? "Manager" : u.role}
-                              {u.teamName && ` • ${u.teamName.split(" ")[0]}`}
-                            </div>
-                          </div>
-                        </div>
-                        {isSelected && <Check className="w-3.5 h-3.5 text-zinc-900 shrink-0" />}
-                      </button>
-                    );
-                  })}
+                {/* Role & Permissions Badge */}
+                <div className="py-2.5 space-y-2 border-b border-zinc-100">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-zinc-500 text-[11px]">Account Role:</span>
+                    <span className="font-semibold text-zinc-800 capitalize px-2 py-0.5 rounded-md bg-zinc-100 border border-zinc-200/60 text-[11px]">
+                      {currentUser.role}
+                    </span>
+                  </div>
+
+                  {currentUser.teamName && (
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-zinc-500 text-[11px]">Assigned Team:</span>
+                      <span className="text-zinc-700 text-[11px] font-medium truncate max-w-[130px]">
+                        {currentUser.teamName}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-zinc-500 text-[11px]">Session Status:</span>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-600">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      Active Secure Session
+                    </span>
+                  </div>
                 </div>
 
                 {/* Sign Out Action */}
                 {onSignOut && (
-                  <div className="pt-2 mt-2 border-t border-zinc-100">
+                  <div className="pt-2">
                     <button
                       onClick={() => {
                         setShowPersonaMenu(false);
                         onSignOut();
                       }}
-                      className="w-full flex items-center gap-2 p-2 rounded-lg text-xs font-medium text-red-600 hover:bg-red-50 transition-colors"
+                      className="w-full flex items-center justify-center gap-2 py-2 px-3 rounded-lg text-xs font-semibold text-red-600 hover:bg-red-50 border border-transparent hover:border-red-100 transition-colors"
                     >
                       <LogOut className="w-3.5 h-3.5 text-red-500" />
-                      <span>Sign Out</span>
+                      <span>Sign Out of AusLeads</span>
                     </button>
                   </div>
                 )}

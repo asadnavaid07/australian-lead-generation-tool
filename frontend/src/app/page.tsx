@@ -30,8 +30,8 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<string>("leads");
   const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  // Initial Load & Sync from Next.js App Router Backend API
-  React.useEffect(() => {
+  // Authenticate session via HTTP cookie & load dashboard data
+  const loadDashboardData = React.useCallback(() => {
     Promise.allSettled([
       fetch("/api/leads").then((r) => r.json()),
       fetch("/api/users").then((r) => r.json()),
@@ -40,105 +40,70 @@ export default function Home() {
       fetch("/api/suppression").then((r) => r.json()),
     ])
       .then(([leadsRes, usersRes, actionsRes, notesRes, suppRes]) => {
-        // 1. Leads
-        if (leadsRes.status === "fulfilled" && leadsRes.value?.leads) {
-          setLeads(leadsRes.value.leads);
+        if (leadsRes.status === "fulfilled" && leadsRes.value?.leads) setLeads(leadsRes.value.leads);
+        if (usersRes.status === "fulfilled" && usersRes.value?.users) setUsers(usersRes.value.users);
+        if (actionsRes.status === "fulfilled" && actionsRes.value?.actions) setUserActions(actionsRes.value.actions);
+        if (notesRes.status === "fulfilled" && notesRes.value?.notes) setNotes(notesRes.value.notes);
+        if (suppRes.status === "fulfilled" && suppRes.value?.suppressions) setSuppressions(suppRes.value.suppressions);
+      })
+      .finally(() => setIsLoading(false));
+  }, []);
+
+  React.useEffect(() => {
+    // 1. Verify HTTP Cookie Session on Mount
+    fetch("/api/auth/me")
+      .then((r) => r.json())
+      .then((authData) => {
+        if (authData.authenticated && authData.user) {
+          setCurrentUser(authData.user);
+          if (authData.user.role === "manager") setActiveTab("manager-team");
+          else setActiveTab("leads");
+          loadDashboardData();
         } else {
-          setLeads(MOCK_LEADS);
-        }
-
-        // 2. Users & Authentication Session Check
-        if (usersRes.status === "fulfilled" && usersRes.value?.users?.length > 0) {
-          const fetchedUsers: User[] = usersRes.value.users;
-          setUsers(fetchedUsers);
-
-          // Restore session from localStorage if present
-          let sessionUser: User | null = null;
+          // Check localStorage fallback
+          let localBackup: User | null = null;
           try {
-            const saved = typeof window !== "undefined" ? localStorage.getItem("ausleads_user") : null;
-            if (saved) {
-              const parsed = JSON.parse(saved);
-              const matched = fetchedUsers.find((u) => u.id === parsed.id || u.email.toLowerCase() === parsed.email.toLowerCase());
-              if (matched) sessionUser = matched;
-            }
+            const raw = typeof window !== "undefined" ? localStorage.getItem("ausleads_user") : null;
+            if (raw) localBackup = JSON.parse(raw);
           } catch (e) {
-            console.error("Session parse error:", e);
+            console.error("Local backup parse error:", e);
           }
 
-          if (sessionUser) {
-            setCurrentUser(sessionUser);
-            if (sessionUser.role === "manager") setActiveTab("manager-team");
+          if (localBackup) {
+            setCurrentUser(localBackup);
+            if (localBackup.role === "manager") setActiveTab("manager-team");
             else setActiveTab("leads");
+            loadDashboardData();
           } else {
-            // No saved session: prompt login
             setCurrentUser(null);
+            setIsLoading(false);
           }
-        } else {
-          setUsers(MOCK_USERS);
-          setCurrentUser(null);
-        }
-
-        // 3. User Actions
-        if (actionsRes.status === "fulfilled" && actionsRes.value?.actions) {
-          setUserActions(actionsRes.value.actions);
-        } else {
-          setUserActions(MOCK_USER_ACTIONS);
-        }
-
-        // 4. Notes
-        if (notesRes.status === "fulfilled" && notesRes.value?.notes) {
-          setNotes(notesRes.value.notes);
-        } else {
-          setNotes(MOCK_LEAD_NOTES);
-        }
-
-        // 5. Suppressions
-        if (suppRes.status === "fulfilled" && suppRes.value?.suppressions) {
-          setSuppressions(suppRes.value.suppressions);
-        } else {
-          setSuppressions(MOCK_SUPPRESSIONS);
         }
       })
-      .catch((err) => {
-        console.error("Initialization error:", err);
-        setLeads(MOCK_LEADS);
-        setUsers(MOCK_USERS);
+      .catch(() => {
         setCurrentUser(null);
-      })
-      .finally(() => {
         setIsLoading(false);
       });
-  }, []);
+  }, [loadDashboardData]);
 
   // Drawers and Modals
   const [evidenceLead, setEvidenceLead] = useState<Lead | null>(null);
 
-  // Switch Active User / Persona
-  const handleSwitchUser = (selectedUser: User) => {
-    setCurrentUser(selectedUser);
-    if (typeof window !== "undefined") {
-      localStorage.setItem("ausleads_user", JSON.stringify(selectedUser));
+  // Sign out user, clear cookie and browser session
+  const handleSignOut = async () => {
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } catch (e) {
+      console.error("Logout error:", e);
     }
-    // Role-based navigation guard
-    if (selectedUser.role === "manager") {
-      setActiveTab("manager-team");
-    } else if (selectedUser.role === "member") {
-      if (activeTab.startsWith("admin-") || activeTab === "manager-team") {
-        setActiveTab("leads");
-      }
-    } else if (selectedUser.role === "admin") {
-      if (activeTab === "manager-team") {
-        setActiveTab("leads");
-      }
-    }
-  };
-
-  // Sign out user and clear stored session
-  const handleSignOut = () => {
     if (typeof window !== "undefined") {
       localStorage.removeItem("ausleads_user");
     }
     setCurrentUser(null);
+    setLeads([]);
+    setUserActions([]);
+    setNotes([]);
+    setUsers([]);
   };
 
   // Instant 1-Click Mark Lead as Used (No heavy modal or complex follow-up inputs)
@@ -486,6 +451,8 @@ export default function Home() {
           } else {
             setActiveTab("leads");
           }
+          setIsLoading(true);
+          loadDashboardData();
         }}
       />
     );
@@ -493,13 +460,11 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-[#f8f9fc] text-slate-900 flex flex-col font-sans">
-      {/* Top Header & Demo Role Switcher */}
+      {/* Top Header */}
       <Header
         currentUser={currentUser}
-        onSwitchUser={handleSwitchUser}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
-        allUsers={users}
         onSignOut={handleSignOut}
       />
 

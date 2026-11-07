@@ -69,11 +69,40 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, availableUsers = 
   };
 
   // Quick 1-click login for testing accounts
-  const handleQuickLogin = (demoEmail: string) => {
+  const handleQuickLogin = async (demoEmail: string) => {
     setEmail(demoEmail);
     setPassword("demo123");
     setMode("login");
     setErrorMsg(null);
+    setIsLoading(true);
+
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: demoEmail, password: "demo123" }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        throw new Error(data.error || "Authentication failed.");
+      }
+
+      if (data.user) {
+        if (typeof window !== "undefined") {
+          localStorage.setItem("ausleads_user", JSON.stringify(data.user));
+        }
+        onSuccess(data.user);
+      }
+    } catch (err: unknown) {
+      if (err instanceof Error) {
+        setErrorMsg(err.message);
+      } else {
+        setErrorMsg("Authentication failed.");
+      }
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
