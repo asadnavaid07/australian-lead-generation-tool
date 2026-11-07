@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { BusinessDetailModal } from "./BusinessDetailModal";
 import { LeadNotesModal } from "./LeadNotesModal";
+import { FEATURE_FLAGS } from "../config/features";
 
 interface ManagerPortalViewProps {
   currentManager: User;
@@ -344,37 +345,39 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
                   </div>
                 </div>
 
-                {/* Quota Usage */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-zinc-700">Monthly Discovery Allowance</span>
-                    <span className="font-semibold text-zinc-900">
-                      {selectedUser.quota.low.used + selectedUser.quota.standard.used + selectedUser.quota.premium.used} /{" "}
-                      {selectedUser.quota.low.total + selectedUser.quota.standard.total + selectedUser.quota.premium.total} leads used
-                    </span>
-                  </div>
+                {/* Quota Usage (Only shown when FEATURE_FLAGS.ENABLE_QUOTA_LIMITS is true) */}
+                {FEATURE_FLAGS.ENABLE_QUOTA_LIMITS && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-zinc-700">Monthly Discovery Allowance</span>
+                      <span className="font-semibold text-zinc-900">
+                        {selectedUser.quota.low.used + selectedUser.quota.standard.used + selectedUser.quota.premium.used} /{" "}
+                        {selectedUser.quota.low.total + selectedUser.quota.standard.total + selectedUser.quota.premium.total} leads used
+                      </span>
+                    </div>
 
-                  <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                    <div className="bg-zinc-50 p-2 rounded-lg border border-zinc-200/80">
-                      <div className="text-[10px] text-zinc-500 font-medium">Low Tier</div>
-                      <div className="font-semibold text-zinc-900 mt-0.5">
-                        {selectedUser.quota.low.used} / {selectedUser.quota.low.total}
+                    <div className="grid grid-cols-3 gap-2 text-center text-xs">
+                      <div className="bg-zinc-50 p-2 rounded-lg border border-zinc-200/80">
+                        <div className="text-[10px] text-zinc-500 font-medium">Low Tier</div>
+                        <div className="font-semibold text-zinc-900 mt-0.5">
+                          {selectedUser.quota.low.used} / {selectedUser.quota.low.total}
+                        </div>
                       </div>
-                    </div>
-                    <div className="bg-zinc-50 p-2 rounded-lg border border-zinc-200/80">
-                      <div className="text-[10px] text-zinc-500 font-medium">Standard Tier</div>
-                      <div className="font-semibold text-zinc-900 mt-0.5">
-                        {selectedUser.quota.standard.used} / {selectedUser.quota.standard.total}
+                      <div className="bg-zinc-50 p-2 rounded-lg border border-zinc-200/80">
+                        <div className="text-[10px] text-zinc-500 font-medium">Standard Tier</div>
+                        <div className="font-semibold text-zinc-900 mt-0.5">
+                          {selectedUser.quota.standard.used} / {selectedUser.quota.standard.total}
+                        </div>
                       </div>
-                    </div>
-                    <div className="bg-zinc-50 p-2 rounded-lg border border-zinc-200/80">
-                      <div className="text-[10px] text-zinc-500 font-medium">Premium Tier</div>
-                      <div className="font-semibold text-zinc-900 mt-0.5">
-                        {selectedUser.quota.premium.used} / {selectedUser.quota.premium.total}
+                      <div className="bg-zinc-50 p-2 rounded-lg border border-zinc-200/80">
+                        <div className="text-[10px] text-zinc-500 font-medium">Premium Tier</div>
+                        <div className="font-semibold text-zinc-900 mt-0.5">
+                          {selectedUser.quota.premium.used} / {selectedUser.quota.premium.total}
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
+                )}
               </div>
 
               {/* Sub-tabs: Leads Marked As Used vs Notes Added */}
