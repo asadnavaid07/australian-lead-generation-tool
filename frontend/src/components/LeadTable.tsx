@@ -332,8 +332,14 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                       </span>
                     </div>
 
-                    <h4 className="font-semibold text-zinc-900 text-sm leading-snug">
-                      {lead.business_name}
+                    <h4
+                      title={lead.business_name}
+                      onClick={() => setModalLead(lead)}
+                      className="font-semibold text-zinc-900 text-sm leading-snug truncate cursor-pointer hover:underline"
+                    >
+                      {lead.business_name.length > 38
+                        ? `${lead.business_name.substring(0, 38)}...`
+                        : lead.business_name}
                     </h4>
 
                     <div className="flex items-center gap-1.5 text-xs text-zinc-500 mt-1 truncate">
@@ -456,17 +462,20 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                         }`}
                       >
                         {/* Business Name */}
-                        <td className="py-3 px-4 min-w-[200px]">
+                        <td className="py-3 px-4 max-w-[260px]">
                           <button
                             onClick={() => setModalLead(lead)}
-                            className="font-semibold text-zinc-900 hover:underline text-left block truncate"
+                            title={lead.business_name}
+                            className="font-semibold text-zinc-900 hover:underline text-left block truncate max-w-[240px]"
                           >
-                            {lead.business_name}
+                            {lead.business_name.length > 36
+                              ? `${lead.business_name.substring(0, 36)}...`
+                              : lead.business_name}
                           </button>
-                          <div className="text-[11px] text-zinc-500 mt-0.5 flex items-center gap-1.5">
-                            <span className="capitalize">{lead.trade}</span>
+                          <div className="text-[11px] text-zinc-500 mt-0.5 flex items-center gap-1.5 truncate max-w-[240px]">
+                            <span className="capitalize shrink-0">{lead.trade}</span>
                             <span>•</span>
-                            <span>{lead.suburb}, NSW</span>
+                            <span className="truncate">{lead.suburb}, {lead.state || "NSW"}</span>
                           </div>
                         </td>
 

@@ -176,7 +176,11 @@ export const AdminAuditView: React.FC<AdminAuditViewProps> = ({
                     </div>
 
                     <h3 className="text-sm font-semibold text-zinc-900 flex items-center gap-2">
-                      <span>{lead.business_name}</span>
+                      <span className="truncate max-w-[280px]" title={lead.business_name}>
+                        {lead.business_name.length > 36
+                          ? `${lead.business_name.substring(0, 36)}...`
+                          : lead.business_name}
+                      </span>
                       {lead.abn && (
                         <span className="text-xs font-mono font-normal text-zinc-400">
                           (ABN {lead.abn})

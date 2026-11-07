@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { User } from "@/types";
 
@@ -76,6 +77,14 @@ export async function POST(request: Request) {
         lastActive: "Just now",
       };
 
+      // Set persistent session cookie (30 days)
+      const cookieStore = cookies();
+      cookieStore.set("ausleads_session", formattedUser.id, {
+        path: "/",
+        sameSite: "lax",
+        maxAge: 60 * 60 * 24 * 30,
+      });
+
       return NextResponse.json({ success: true, user: formattedUser });
     }
 
@@ -95,6 +104,13 @@ export async function POST(request: Request) {
       joinedAt: new Date().toISOString().substring(0, 10),
       lastActive: "Just now",
     };
+
+    const cookieStore = cookies();
+    cookieStore.set("ausleads_session", mockUser.id, {
+      path: "/",
+      sameSite: "lax",
+      maxAge: 60 * 60 * 24 * 30,
+    });
 
     return NextResponse.json({ success: true, user: mockUser });
   } catch (error) {

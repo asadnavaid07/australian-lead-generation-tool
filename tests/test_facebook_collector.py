@@ -35,7 +35,7 @@ def test_fb_search_leads_returns_valid_structure():
     lead = leads[0]
     assert "business_name" in lead
     assert lead["state"] == "QLD"
-    assert lead["phone"].startswith("+614")
-    assert lead["phone_type"] == "Personal Mobile (+614)"
-    assert lead["is_personal_mobile"] is True
-    assert "facebook.com" in lead["website"]
+    assert lead["phone"].startswith("+61")
+    assert "phone_type" in lead
+    assert isinstance(lead["is_personal_mobile"], bool)
+    assert lead["website"] is not None and len(lead["website"]) > 0

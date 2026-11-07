@@ -191,21 +191,12 @@ def migrate():
     pg_cur.execute(create_tables_sql)
     pg_conn.commit()
 
-    print("[4/5] Migrating businesses & evidence from SQLite into leads and leads_business...")
+    print("[4/5] Migrating businesses & evidence from SQLite into leads and leads_business using fast batch execute_values...")
     businesses = sqlite_cur.execute("SELECT * FROM businesses").fetchall()
     print(f"Found {len(businesses)} businesses in SQLite.")
 
-    for b in businesses:
-        # 1. Insert into leads
-        pg_cur.execute("""
-            INSERT INTO leads (id, tier, score, trade, state, suburb, status, created_at, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (id) DO UPDATE SET
-                tier = EXCLUDED.tier,
-                score = EXCLUDED.score,
-                trade = EXCLUDED.trade,
-                updated_at = CURRENT_TIMESTAMP
-        """, (
+    leads_tuples = [
+        (
             b["id"],
             b["tier"] or "Low",
             b["score"] or 0,
@@ -215,24 +206,29 @@ def migrate():
             "active",
             b["first_seen"] or datetime.now(),
             b["last_verified"] or datetime.now()
-        ))
+        )
+        for b in businesses
+    ]
+    execute_values(
+        pg_cur,
+        """
+        INSERT INTO leads (id, tier, score, trade, state, suburb, status, created_at, updated_at)
+        VALUES %s
+        ON CONFLICT (id) DO UPDATE SET
+            tier = EXCLUDED.tier,
+            score = EXCLUDED.score,
+            trade = EXCLUDED.trade,
+            state = EXCLUDED.state,
+            suburb = EXCLUDED.suburb,
+            updated_at = CURRENT_TIMESTAMP
+        """,
+        leads_tuples,
+        page_size=1000
+    )
+    print("   -> Leads master table batch inserted.")
 
-        # 2. Insert into leads_business (referencing lead_id)
-        pg_cur.execute("""
-            INSERT INTO leads_business (
-                lead_id, business_name, trading_name, abn, abn_status, entity_type,
-                postcode, address, lat, lon, phone, phone_valid, website, website_live,
-                email_published, email_status, founder_name, founder_role, founder_source_url,
-                licence_number, licence_status, social_links, notes, first_seen, last_verified
-            ) VALUES (
-                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s
-            ) ON CONFLICT (lead_id) DO UPDATE SET
-                business_name = EXCLUDED.business_name,
-                abn = EXCLUDED.abn,
-                founder_name = EXCLUDED.founder_name,
-                notes = EXCLUDED.notes,
-                last_verified = EXCLUDED.last_verified
-        """, (
+    biz_tuples = [
+        (
             b["id"],
             b["business_name"],
             b["trading_name"],
@@ -255,22 +251,58 @@ def migrate():
             b["licence_number"],
             b["licence_status"],
             b["social_links"],
-            None, # initial business notes
+            None,
             b["first_seen"],
             b["last_verified"]
-        ))
+        )
+        for b in businesses
+    ]
+    execute_values(
+        pg_cur,
+        """
+        INSERT INTO leads_business (
+            lead_id, business_name, trading_name, abn, abn_status, entity_type,
+            postcode, address, lat, lon, phone, phone_valid, website, website_live,
+            email_published, email_status, founder_name, founder_role, founder_source_url,
+            licence_number, licence_status, social_links, notes, first_seen, last_verified
+        ) VALUES %s
+        ON CONFLICT (lead_id) DO UPDATE SET
+            business_name = EXCLUDED.business_name,
+            trading_name = EXCLUDED.trading_name,
+            abn = EXCLUDED.abn,
+            abn_status = EXCLUDED.abn_status,
+            entity_type = EXCLUDED.entity_type,
+            postcode = EXCLUDED.postcode,
+            address = EXCLUDED.address,
+            phone = EXCLUDED.phone,
+            phone_valid = EXCLUDED.phone_valid,
+            website = EXCLUDED.website,
+            website_live = EXCLUDED.website_live,
+            email_published = EXCLUDED.email_published,
+            email_status = EXCLUDED.email_status,
+            founder_name = EXCLUDED.founder_name,
+            founder_role = EXCLUDED.founder_role,
+            founder_source_url = EXCLUDED.founder_source_url,
+            licence_number = EXCLUDED.licence_number,
+            licence_status = EXCLUDED.licence_status,
+            social_links = EXCLUDED.social_links,
+            notes = COALESCE(leads_business.notes, EXCLUDED.notes),
+            last_verified = EXCLUDED.last_verified
+        """,
+        biz_tuples,
+        page_size=1000
+    )
+    print("   -> Leads business details batch inserted.")
 
     # Reset serial sequence for leads
     pg_cur.execute("SELECT setval('leads_id_seq', (SELECT MAX(id) FROM leads));")
 
     # Migrate evidence
+    pg_cur.execute("DELETE FROM evidence;")
     evidence_rows = sqlite_cur.execute("SELECT * FROM evidence").fetchall()
     print(f"Found {len(evidence_rows)} evidence records. Migrating...")
-    for ev in evidence_rows:
-        pg_cur.execute("""
-            INSERT INTO evidence (lead_id, field, value, source_name, source_url, retrieved_at, confidence)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
-        """, (
+    ev_tuples = [
+        (
             ev["business_id"],
             ev["field"],
             ev["value"],
@@ -278,7 +310,19 @@ def migrate():
             ev["source_url"],
             ev["retrieved_at"],
             ev["confidence"]
-        ))
+        )
+        for ev in evidence_rows
+    ]
+    execute_values(
+        pg_cur,
+        """
+        INSERT INTO evidence (lead_id, field, value, source_name, source_url, retrieved_at, confidence)
+        VALUES %s
+        """,
+        ev_tuples,
+        page_size=1000
+    )
+    print("   -> Evidence batch inserted.")
 
     print("[5/5] Seeding team users into Neon...")
     for u in MOCK_USERS:

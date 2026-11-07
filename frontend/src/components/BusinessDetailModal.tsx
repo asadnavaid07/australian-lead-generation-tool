@@ -68,7 +68,7 @@ export const BusinessDetailModal: React.FC<BusinessDetailModalProps> = ({
                 {lead.tier} Lead
               </span>
             </div>
-            <h3 className="text-lg font-semibold text-zinc-900 tracking-tight truncate">
+            <h3 className="text-lg font-semibold text-zinc-900 tracking-tight break-words">
               {lead.business_name}
             </h3>
             <div className="flex items-center gap-1.5 text-xs text-zinc-500 mt-0.5 truncate">

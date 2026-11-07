@@ -5,25 +5,22 @@ import { User } from "../types";
 import {
   Users,
   ChevronDown,
-  Check,
   LogOut,
+  Shield,
+  User as UserIcon,
 } from "lucide-react";
 
 interface HeaderProps {
   currentUser: User;
-  onSwitchUser: (user: User) => void;
   activeTab: string;
   onSelectTab: (tab: string) => void;
-  allUsers: User[];
   onSignOut?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   currentUser,
-  onSwitchUser,
   activeTab,
   onSelectTab,
-  allUsers,
   onSignOut,
 }) => {
   const isAdmin = currentUser.role === "admin";

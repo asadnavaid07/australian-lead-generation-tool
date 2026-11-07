@@ -185,9 +185,12 @@ export const MyLeadsView: React.FC<MyLeadsViewProps> = ({
                   <div className="flex items-center gap-2.5 flex-wrap min-w-0">
                     <button
                       onClick={() => toggleExpand(act.leadId)}
-                      className="text-left font-semibold text-zinc-900 text-sm hover:underline cursor-pointer truncate"
+                      title={act.businessName}
+                      className="text-left font-semibold text-zinc-900 text-sm hover:underline cursor-pointer truncate max-w-[280px]"
                     >
-                      {act.businessName}
+                      {act.businessName.length > 36
+                        ? `${act.businessName.substring(0, 36)}...`
+                        : act.businessName}
                     </button>
 
                     <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-zinc-100 text-zinc-700 border border-zinc-200 shrink-0">
