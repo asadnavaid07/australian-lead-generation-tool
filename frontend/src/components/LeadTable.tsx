@@ -19,6 +19,10 @@ import {
   AlertTriangle,
   MessageSquare,
   UserPlus,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
 } from "lucide-react";
 import { BusinessDetailModal } from "./BusinessDetailModal";
 import { LeadNotesModal } from "./LeadNotesModal";
@@ -137,6 +141,43 @@ export const LeadTable: React.FC<LeadTableProps> = ({
     });
   }, [leads, searchTerm, selectedTrade, selectedTier, onlyFounders]);
 
+  // Pagination State
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+
+  // Reset to page 1 whenever any filter changes
+  React.useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, selectedTrade, selectedTier, onlyFounders, pageSize]);
+
+  // Derived pagination metrics
+  const totalCount = displayLeads.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const startIndex = (safePage - 1) * pageSize;
+  const endIndex = Math.min(startIndex + pageSize, totalCount);
+
+  const paginatedLeads = useMemo(() => {
+    return displayLeads.slice(startIndex, endIndex);
+  }, [displayLeads, startIndex, endIndex]);
+
+  // Generate numbered pagination pills with ellipsis
+  const getPageNumbers = () => {
+    const pages: (number | "...")[] = [];
+    if (totalPages <= 7) {
+      for (let i = 1; i <= totalPages; i++) pages.push(i);
+    } else {
+      if (safePage <= 4) {
+        pages.push(1, 2, 3, 4, 5, "...", totalPages);
+      } else if (safePage >= totalPages - 3) {
+        pages.push(1, "...", totalPages - 4, totalPages - 3, totalPages - 2, totalPages - 1, totalPages);
+      } else {
+        pages.push(1, "...", safePage - 1, safePage, safePage + 1, "...", totalPages);
+      }
+    }
+    return pages;
+  };
+
   return (
     <div className="space-y-4 text-zinc-900">
       {/* Search & Filter Toolbar */}
@@ -247,9 +288,17 @@ export const LeadTable: React.FC<LeadTableProps> = ({
         {/* Results Counter */}
         <div className="pt-2 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
           <div>
-            Showing <strong className="text-zinc-900 font-semibold">{displayLeads.length}</strong> businesses
+            Showing{" "}
+            <strong className="text-zinc-900 font-semibold">
+              {totalCount === 0 ? "0" : `${startIndex + 1}–${endIndex}`}
+            </strong>{" "}
+            of <strong className="text-zinc-900 font-semibold">{totalCount}</strong> businesses
           </div>
           <div className="flex items-center gap-3 text-[11px] text-zinc-400">
+            <span>
+              Page <strong className="text-zinc-700 font-medium">{safePage}</strong> of {totalPages}
+            </span>
+            <span>•</span>
             <span>{displayLeads.filter((l) => l.tier === "Premium").length} Premium</span>
             <span>•</span>
             <span>{displayLeads.filter((l) => l.tier === "Standard").length} Standard</span>
@@ -269,7 +318,7 @@ export const LeadTable: React.FC<LeadTableProps> = ({
               <p className="text-xs text-zinc-400 mt-0.5">Try resetting search keywords or trade selections.</p>
             </div>
           ) : (
-            displayLeads.map((lead) => {
+            paginatedLeads.map((lead) => {
               const isUsedByCurrent = userUsedLeadIds.has(lead.id);
               return (
                 <div
@@ -399,7 +448,7 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                     </td>
                   </tr>
                 ) : (
-                  displayLeads.map((lead) => {
+                  paginatedLeads.map((lead) => {
                     const isUsedByCurrent = userUsedLeadIds.has(lead.id);
 
                     return (
@@ -588,6 +637,111 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Pagination Controls */}
+      {totalCount > 0 && (
+        <div className="bg-white rounded-xl p-4 border border-zinc-200/80 shadow-xs flex flex-col md:flex-row items-center justify-between gap-4">
+          {/* Left: Per page selector & summary */}
+          <div className="flex items-center gap-3 text-xs text-zinc-600">
+            <span className="text-zinc-500 font-medium">Per page:</span>
+            <select
+              value={pageSize}
+              onChange={(e) => {
+                setPageSize(Number(e.target.value));
+                setCurrentPage(1);
+              }}
+              aria-label="Rows per page"
+              className="px-2.5 py-1.5 bg-zinc-50 border border-zinc-200 rounded-lg text-xs font-medium text-zinc-800 focus:outline-none focus:border-zinc-900 cursor-pointer"
+            >
+              <option value={10}>10</option>
+              <option value={25}>25</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+            </select>
+            <span className="text-zinc-300">|</span>
+            <span className="text-zinc-500">
+              Showing <strong className="text-zinc-900 font-semibold">{startIndex + 1}–{endIndex}</strong> of{" "}
+              <strong className="text-zinc-900 font-semibold">{totalCount}</strong> businesses
+            </span>
+          </div>
+
+          {/* Right: Page navigation */}
+          <div className="flex items-center gap-1.5">
+            {/* First Page */}
+            <button
+              onClick={() => setCurrentPage(1)}
+              disabled={safePage === 1}
+              className="p-1.5 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent transition-colors"
+              title="First Page"
+              aria-label="First Page"
+            >
+              <ChevronsLeft className="w-4 h-4" />
+            </button>
+
+            {/* Previous Page */}
+            <button
+              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              disabled={safePage === 1}
+              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent transition-colors flex items-center gap-1"
+              title="Previous Page"
+              aria-label="Previous Page"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Prev</span>
+            </button>
+
+            {/* Number buttons */}
+            <div className="flex items-center gap-1">
+              {getPageNumbers().map((p, idx) => {
+                if (p === "...") {
+                  return (
+                    <span key={`ellipsis-${idx}`} className="px-1.5 text-xs text-zinc-400 select-none">
+                      ...
+                    </span>
+                  );
+                }
+                const isCurrent = p === safePage;
+                return (
+                  <button
+                    key={p}
+                    onClick={() => setCurrentPage(p as number)}
+                    className={`min-w-[32px] h-8 px-2 rounded-lg text-xs font-medium transition-colors ${
+                      isCurrent
+                        ? "bg-zinc-900 text-white shadow-xs font-semibold"
+                        : "border border-zinc-200 text-zinc-700 hover:bg-zinc-100 bg-white"
+                    }`}
+                  >
+                    {p}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Next Page */}
+            <button
+              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              disabled={safePage === totalPages}
+              className="px-2.5 py-1.5 rounded-lg border border-zinc-200 text-xs font-medium text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent transition-colors flex items-center gap-1"
+              title="Next Page"
+              aria-label="Next Page"
+            >
+              <span className="hidden sm:inline">Next</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Last Page */}
+            <button
+              onClick={() => setCurrentPage(totalPages)}
+              disabled={safePage === totalPages}
+              className="p-1.5 rounded-lg border border-zinc-200 text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent transition-colors"
+              title="Last Page"
+              aria-label="Last Page"
+            >
+              <ChevronsRight className="w-4 h-4" />
+            </button>
           </div>
         </div>
       )}

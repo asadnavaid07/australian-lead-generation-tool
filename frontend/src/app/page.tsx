@@ -15,6 +15,7 @@ import { AdminSuppressionView } from "../components/AdminSuppressionView";
 import { LeadDetailDrawer } from "../components/LeadDetailDrawer";
 import { BusinessResearchTab } from "../components/BusinessResearchTab";
 import { LeadTier } from "../types";
+import { FEATURE_FLAGS } from "../config/features";
 
 export default function Home() {
   // State
@@ -95,8 +96,8 @@ export default function Home() {
     const alreadyUsed = userActions.some((a) => a.userId === currentUser.id && a.leadId === targetLead.id);
     if (alreadyUsed) return;
 
-    // Check quota for members
-    if (currentUser.role !== "admin") {
+    // Check quota for members (only if FEATURE_FLAGS.ENABLE_QUOTA_LIMITS is enabled)
+    if (FEATURE_FLAGS.ENABLE_QUOTA_LIMITS && currentUser.role !== "admin") {
       const tierKey = targetLead.tier.toLowerCase() as "low" | "standard" | "premium";
       if (currentUser.quota[tierKey].used >= currentUser.quota[tierKey].total) {
         alert(`You have reached your monthly discovery limit of ${currentUser.quota[tierKey].total} ${targetLead.tier} leads.`);
@@ -133,8 +134,8 @@ export default function Home() {
       }),
     }).catch(console.error);
 
-    // 2. Deduct 1 from user's quota for that tier (if not admin)
-    if (currentUser.role !== "admin") {
+    // 2. Deduct 1 from user's quota for that tier (if not admin and quota limits enabled)
+    if (FEATURE_FLAGS.ENABLE_QUOTA_LIMITS && currentUser.role !== "admin") {
       const tierKey = targetLead.tier.toLowerCase() as "low" | "standard" | "premium";
       const updatedUser = {
         ...currentUser,
@@ -216,9 +217,11 @@ export default function Home() {
     if (!targetUser) return;
 
     const tierKey = targetLead.tier.toLowerCase() as "low" | "standard" | "premium";
-    if (targetUser.quota[tierKey].used >= targetUser.quota[tierKey].total) {
-      alert(`${targetUser.name} has no remaining ${targetLead.tier} tokens.`);
-      return;
+    if (FEATURE_FLAGS.ENABLE_QUOTA_LIMITS && targetUser.role !== "admin") {
+      if (targetUser.quota[tierKey].used >= targetUser.quota[tierKey].total) {
+        alert(`${targetUser.name} has no remaining ${targetLead.tier} tokens.`);
+        return;
+      }
     }
 
     // Deduct 1 token from target user
@@ -392,8 +395,8 @@ export default function Home() {
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-1 w-full">
-        {/* Tier Quota Card or Admin Stats (Hidden for Manager to keep portal clean) */}
-        {currentUser.role !== "manager" && (
+        {/* Tier Quota Allowance Ribbon (Only shown if FEATURE_FLAGS.ENABLE_QUOTA_LIMITS is true) */}
+        {FEATURE_FLAGS.ENABLE_QUOTA_LIMITS && currentUser.role !== "manager" && (
           <UserQuotaCard
             user={currentUser}
             onResetQuota={() => handleResetQuota(currentUser.id)}
