@@ -17,6 +17,7 @@ import { BusinessResearchTab } from "../components/BusinessResearchTab";
 import { LeadTier } from "../types";
 import { FEATURE_FLAGS } from "../config/features";
 import { Loader2 } from "lucide-react";
+import { AuthView } from "../components/AuthView";
 
 export default function Home() {
   // State: Initialized empty so mock data NEVER flashes before cloud DB responds
@@ -46,24 +47,35 @@ export default function Home() {
           setLeads(MOCK_LEADS);
         }
 
-        // 2. Users & Current Persona
+        // 2. Users & Authentication Session Check
         if (usersRes.status === "fulfilled" && usersRes.value?.users?.length > 0) {
           const fetchedUsers: User[] = usersRes.value.users;
           setUsers(fetchedUsers);
-          const preferredUser =
-            fetchedUsers.find((u) => u.role === "manager") ||
-            fetchedUsers.find((u) => u.id === "user_sarah") ||
-            fetchedUsers[0];
-          setCurrentUser(preferredUser);
-          if (preferredUser.role === "manager") {
-            setActiveTab("manager-team");
+
+          // Restore session from localStorage if present
+          let sessionUser: User | null = null;
+          try {
+            const saved = typeof window !== "undefined" ? localStorage.getItem("ausleads_user") : null;
+            if (saved) {
+              const parsed = JSON.parse(saved);
+              const matched = fetchedUsers.find((u) => u.id === parsed.id || u.email.toLowerCase() === parsed.email.toLowerCase());
+              if (matched) sessionUser = matched;
+            }
+          } catch (e) {
+            console.error("Session parse error:", e);
+          }
+
+          if (sessionUser) {
+            setCurrentUser(sessionUser);
+            if (sessionUser.role === "manager") setActiveTab("manager-team");
+            else setActiveTab("leads");
           } else {
-            setActiveTab("leads");
+            // No saved session: prompt login
+            setCurrentUser(null);
           }
         } else {
           setUsers(MOCK_USERS);
-          setCurrentUser(MOCK_USERS[1]);
-          setActiveTab(MOCK_USERS[1].role === "manager" ? "manager-team" : "leads");
+          setCurrentUser(null);
         }
 
         // 3. User Actions
@@ -91,7 +103,7 @@ export default function Home() {
         console.error("Initialization error:", err);
         setLeads(MOCK_LEADS);
         setUsers(MOCK_USERS);
-        setCurrentUser(MOCK_USERS[1]);
+        setCurrentUser(null);
       })
       .finally(() => {
         setIsLoading(false);
@@ -104,6 +116,9 @@ export default function Home() {
   // Switch Active User / Persona
   const handleSwitchUser = (selectedUser: User) => {
     setCurrentUser(selectedUser);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("ausleads_user", JSON.stringify(selectedUser));
+    }
     // Role-based navigation guard
     if (selectedUser.role === "manager") {
       setActiveTab("manager-team");
@@ -116,6 +131,14 @@ export default function Home() {
         setActiveTab("leads");
       }
     }
+  };
+
+  // Sign out user and clear stored session
+  const handleSignOut = () => {
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("ausleads_user");
+    }
+    setCurrentUser(null);
   };
 
   // Instant 1-Click Mark Lead as Used (No heavy modal or complex follow-up inputs)
@@ -420,7 +443,7 @@ export default function Home() {
   };
 
   // Minimal, elegant loader displayed while Neon cloud database records are retrieved
-  if (isLoading || !currentUser) {
+  if (isLoading) {
     return (
       <div className="min-h-screen bg-[#f8f9fc] flex flex-col items-center justify-center p-6 text-zinc-900 font-sans">
         <div className="flex flex-col items-center text-center space-y-4 max-w-sm animate-in fade-in duration-200">
@@ -447,6 +470,27 @@ export default function Home() {
     );
   }
 
+  // If no user is logged in, show Auth Page (Login / Create Account)
+  if (!currentUser) {
+    return (
+      <AuthView
+        availableUsers={users}
+        onSuccess={(authenticatedUser) => {
+          setUsers((prev) => {
+            const exists = prev.some((u) => u.id === authenticatedUser.id);
+            return exists ? prev : [authenticatedUser, ...prev];
+          });
+          setCurrentUser(authenticatedUser);
+          if (authenticatedUser.role === "manager") {
+            setActiveTab("manager-team");
+          } else {
+            setActiveTab("leads");
+          }
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#f8f9fc] text-slate-900 flex flex-col font-sans">
       {/* Top Header & Demo Role Switcher */}
@@ -456,6 +500,7 @@ export default function Home() {
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         allUsers={users}
+        onSignOut={handleSignOut}
       />
 
       {/* Main Content Area */}

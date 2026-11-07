@@ -6,6 +6,7 @@ import {
   Users,
   ChevronDown,
   Check,
+  LogOut,
 } from "lucide-react";
 
 interface HeaderProps {
@@ -14,6 +15,7 @@ interface HeaderProps {
   activeTab: string;
   onSelectTab: (tab: string) => void;
   allUsers: User[];
+  onSignOut?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -22,6 +24,7 @@ export const Header: React.FC<HeaderProps> = ({
   activeTab,
   onSelectTab,
   allUsers,
+  onSignOut,
 }) => {
   const isAdmin = currentUser.role === "admin";
   const isManager = currentUser.role === "manager";
@@ -215,6 +218,22 @@ export const Header: React.FC<HeaderProps> = ({
                     );
                   })}
                 </div>
+
+                {/* Sign Out Action */}
+                {onSignOut && (
+                  <div className="pt-2 mt-2 border-t border-zinc-100">
+                    <button
+                      onClick={() => {
+                        setShowPersonaMenu(false);
+                        onSignOut();
+                      }}
+                      className="w-full flex items-center gap-2 p-2 rounded-lg text-xs font-medium text-red-600 hover:bg-red-50 transition-colors"
+                    >
+                      <LogOut className="w-3.5 h-3.5 text-red-500" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </div>
