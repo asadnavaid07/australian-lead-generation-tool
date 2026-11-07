@@ -59,7 +59,7 @@ export const LeadTable: React.FC<LeadTableProps> = ({
   const isAdmin = currentUser.role === "admin";
   const isManager = currentUser.role === "manager";
 
-  // Reps assignable by this manager (or admin)
+  // Reps assignable by manager
   const assignableReps = useMemo(() => {
     if (!allUsers) return [];
     if (isManager) {
@@ -69,11 +69,8 @@ export const LeadTable: React.FC<LeadTableProps> = ({
           (u.managerId === currentUser.id || (currentUser.managedUserIds || []).includes(u.id))
       );
     }
-    if (isAdmin) {
-      return allUsers.filter((u) => u.role === "member");
-    }
     return [];
-  }, [allUsers, isManager, isAdmin, currentUser]);
+  }, [allUsers, isManager, currentUser]);
 
   // Filter & View States
   const [searchTerm, setSearchTerm] = useState("");
@@ -579,8 +576,8 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                               );
                             })()}
 
-                            {/* Manager / Admin Assign Lead */}
-                            {(isManager || isAdmin) && assignableReps.length > 0 && (
+                            {/* Manager Only: Assign Lead */}
+                            {isManager && assignableReps.length > 0 && (
                               <button
                                 onClick={() => {
                                   setAssignModalLead(lead);
