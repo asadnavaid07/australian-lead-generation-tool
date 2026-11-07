@@ -16,58 +16,86 @@ import { LeadDetailDrawer } from "../components/LeadDetailDrawer";
 import { BusinessResearchTab } from "../components/BusinessResearchTab";
 import { LeadTier } from "../types";
 import { FEATURE_FLAGS } from "../config/features";
+import { Loader2 } from "lucide-react";
 
 export default function Home() {
-  // State
-  const [users, setUsers] = useState<User[]>(MOCK_USERS);
-  // Default to Sarah Connor (sales member) so the user experiences the member quota UI immediately
-  const [currentUser, setCurrentUser] = useState<User>(MOCK_USERS[1]);
-  const [leads, setLeads] = useState<Lead[]>(MOCK_LEADS);
-  const [userActions, setUserActions] = useState<UserLeadAction[]>(MOCK_USER_ACTIONS);
-  const [suppressions, setSuppressions] = useState<SuppressionItem[]>(MOCK_SUPPRESSIONS);
-  const [notes, setNotes] = useState<LeadNote[]>(MOCK_LEAD_NOTES);
-  const [activeTab, setActiveTab] = useState<string>("manager-team");
+  // State: Initialized empty so mock data NEVER flashes before cloud DB responds
+  const [users, setUsers] = useState<User[]>([]);
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [leads, setLeads] = useState<Lead[]>([]);
+  const [userActions, setUserActions] = useState<UserLeadAction[]>([]);
+  const [suppressions, setSuppressions] = useState<SuppressionItem[]>([]);
+  const [notes, setNotes] = useState<LeadNote[]>([]);
+  const [activeTab, setActiveTab] = useState<string>("leads");
+  const [isLoading, setIsLoading] = useState<boolean>(true);
 
   // Initial Load & Sync from Next.js App Router Backend API
   React.useEffect(() => {
-    fetch("/api/leads")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.leads && data.leads.length > 0) setLeads(data.leads);
-      })
-      .catch((err) => console.log("Leads fallback:", err));
+    Promise.allSettled([
+      fetch("/api/leads").then((r) => r.json()),
+      fetch("/api/users").then((r) => r.json()),
+      fetch("/api/actions").then((r) => r.json()),
+      fetch("/api/notes").then((r) => r.json()),
+      fetch("/api/suppression").then((r) => r.json()),
+    ])
+      .then(([leadsRes, usersRes, actionsRes, notesRes, suppRes]) => {
+        // 1. Leads
+        if (leadsRes.status === "fulfilled" && leadsRes.value?.leads) {
+          setLeads(leadsRes.value.leads);
+        } else {
+          setLeads(MOCK_LEADS);
+        }
 
-    fetch("/api/users")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.users && data.users.length > 0) {
-          setUsers(data.users);
-          const found = data.users.find((u: User) => u.id === currentUser.id);
-          if (found) setCurrentUser(found);
+        // 2. Users & Current Persona
+        if (usersRes.status === "fulfilled" && usersRes.value?.users?.length > 0) {
+          const fetchedUsers: User[] = usersRes.value.users;
+          setUsers(fetchedUsers);
+          const preferredUser =
+            fetchedUsers.find((u) => u.role === "manager") ||
+            fetchedUsers.find((u) => u.id === "user_sarah") ||
+            fetchedUsers[0];
+          setCurrentUser(preferredUser);
+          if (preferredUser.role === "manager") {
+            setActiveTab("manager-team");
+          } else {
+            setActiveTab("leads");
+          }
+        } else {
+          setUsers(MOCK_USERS);
+          setCurrentUser(MOCK_USERS[1]);
+          setActiveTab(MOCK_USERS[1].role === "manager" ? "manager-team" : "leads");
+        }
+
+        // 3. User Actions
+        if (actionsRes.status === "fulfilled" && actionsRes.value?.actions) {
+          setUserActions(actionsRes.value.actions);
+        } else {
+          setUserActions(MOCK_USER_ACTIONS);
+        }
+
+        // 4. Notes
+        if (notesRes.status === "fulfilled" && notesRes.value?.notes) {
+          setNotes(notesRes.value.notes);
+        } else {
+          setNotes(MOCK_LEAD_NOTES);
+        }
+
+        // 5. Suppressions
+        if (suppRes.status === "fulfilled" && suppRes.value?.suppressions) {
+          setSuppressions(suppRes.value.suppressions);
+        } else {
+          setSuppressions(MOCK_SUPPRESSIONS);
         }
       })
-      .catch((err) => console.log("Users fallback:", err));
-
-    fetch("/api/actions")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.actions && data.actions.length > 0) setUserActions(data.actions);
+      .catch((err) => {
+        console.error("Initialization error:", err);
+        setLeads(MOCK_LEADS);
+        setUsers(MOCK_USERS);
+        setCurrentUser(MOCK_USERS[1]);
       })
-      .catch((err) => console.log("Actions fallback:", err));
-
-    fetch("/api/notes")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.notes && data.notes.length > 0) setNotes(data.notes);
-      })
-      .catch((err) => console.log("Notes fallback:", err));
-
-    fetch("/api/suppression")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.suppressions && data.suppressions.length > 0) setSuppressions(data.suppressions);
-      })
-      .catch((err) => console.log("Suppression fallback:", err));
+      .finally(() => {
+        setIsLoading(false);
+      });
   }, []);
 
   // Drawers and Modals
@@ -92,6 +120,7 @@ export default function Home() {
 
   // Instant 1-Click Mark Lead as Used (No heavy modal or complex follow-up inputs)
   const handleMarkLeadAsUsed = (targetLead: Lead) => {
+    if (!currentUser) return;
     // Check if already used by this user
     const alreadyUsed = userActions.some((a) => a.userId === currentUser.id && a.leadId === targetLead.id);
     if (alreadyUsed) return;
@@ -155,6 +184,7 @@ export default function Home() {
 
   // Add or Update Note: Strictly 1 note per user per lead
   const handleSaveNote = (leadId: number, content: string, qualityTag: LeadQualityTag) => {
+    if (!currentUser) return;
     setNotes((prevNotes) => {
       const existingIndex = prevNotes.findIndex(
         (n) => n.leadId === leadId && n.userId === currentUser.id
@@ -203,6 +233,7 @@ export default function Home() {
   };
 
   const handleDeleteNote = (leadId: number) => {
+    if (!currentUser) return;
     setNotes((prevNotes) =>
       prevNotes.filter((n) => !(n.leadId === leadId && n.userId === currentUser.id))
     );
@@ -213,6 +244,7 @@ export default function Home() {
 
   // Manager / Admin: Assign lead to team representative
   const handleAssignLeadToRep = (targetLead: Lead, targetUserId: string) => {
+    if (!currentUser) return;
     const targetUser = users.find((u) => u.id === targetUserId);
     if (!targetUser) return;
 
@@ -263,6 +295,7 @@ export default function Home() {
 
   // Manager: Reassign lead from one team member to another
   const handleReassignLead = (actionId: string, toUserId: string) => {
+    if (!currentUser) return;
     const toUser = users.find((u) => u.id === toUserId);
     if (!toUser) return;
 
@@ -296,6 +329,7 @@ export default function Home() {
 
   // Research & Token Deduction Handlers
   const handleDeductResearchQuota = (tier: LeadTier, count: number) => {
+    if (!currentUser) return;
     const quotaKey = tier.toLowerCase() as "low" | "standard" | "premium";
     setUsers((prevUsers) =>
       prevUsers.map((u) => {
@@ -315,16 +349,19 @@ export default function Home() {
       })
     );
 
-    setCurrentUser((prev) => ({
-      ...prev,
-      quota: {
-        ...prev.quota,
-        [quotaKey]: {
-          ...prev.quota[quotaKey],
-          used: Math.min(prev.quota[quotaKey].total, prev.quota[quotaKey].used + count),
+    setCurrentUser((prev) => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        quota: {
+          ...prev.quota,
+          [quotaKey]: {
+            ...prev.quota[quotaKey],
+            used: Math.min(prev.quota[quotaKey].total, prev.quota[quotaKey].used + count),
+          },
         },
-      },
-    }));
+      };
+    });
   };
 
   const handleAddResearchLeads = (newLeads: Lead[]) => {
@@ -381,6 +418,34 @@ export default function Home() {
   const handleRemoveSuppression = (id: string) => {
     setSuppressions((prev) => prev.filter((s) => s.id !== id));
   };
+
+  // Minimal, elegant loader displayed while Neon cloud database records are retrieved
+  if (isLoading || !currentUser) {
+    return (
+      <div className="min-h-screen bg-[#f8f9fc] flex flex-col items-center justify-center p-6 text-zinc-900 font-sans">
+        <div className="flex flex-col items-center text-center space-y-4 max-w-sm animate-in fade-in duration-200">
+          {/* Logo Brand Badge */}
+          <div className="w-11 h-11 rounded-xl bg-zinc-900 text-white flex items-center justify-center font-bold text-base shadow-sm">
+            AL
+          </div>
+
+          <div className="space-y-1">
+            <h1 className="text-sm font-semibold text-zinc-900 tracking-tight">
+              AusLeads Commercial Registry
+            </h1>
+            <p className="text-xs text-zinc-400">
+              Connecting to live cloud database...
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 text-xs font-medium text-zinc-600 bg-white px-3.5 py-1.5 rounded-lg border border-zinc-200/80 shadow-xs">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-800" />
+            <span>Loading registry data</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f8f9fc] text-slate-900 flex flex-col font-sans">
