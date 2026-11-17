@@ -146,8 +146,10 @@ class ABRDiscoveryCollector:
                         legal_name = txt.split(":")[-1].replace("|", "").strip()
                         lead["_legal_entity_name"] = legal_name
 
-                etype = lead.get("entity_type", "")
-                if "individual" in etype.lower() or "sole trader" in etype.lower():
+                etype = (lead.get("entity_type") or "").lower()
+                is_company = any(k in etype for k in ["company", "pty", "ltd", "corporate", "trust", "partnership"])
+                if ("individual" in etype or "sole trader" in etype) and not is_company:
+                    from app.enrich.founder_extract import validate_person_name
                     raw_owner = lead.get("_legal_entity_name", "")
                     if raw_owner:
                         if "," in raw_owner:
@@ -155,16 +157,22 @@ class ABRDiscoveryCollector:
                             owner_formatted = f"{parts[1]} {parts[0]}".title()
                         else:
                             owner_formatted = raw_owner.title()
-                        lead["founder_name"] = owner_formatted
-                        lead["founder_role"] = "Sole Proprietor / Legal Owner"
-                        lead["founder_source_url"] = view_url
-                        lead.setdefault("evidence", []).append({
-                            "field": "founder_name",
-                            "value": owner_formatted,
-                            "source_name": "abr_sole_trader_registry",
-                            "source_url": view_url,
-                            "confidence": 1.0,
-                        })
+
+                        tokens = owner_formatted.strip().split()
+                        if len(tokens) == 4:
+                            owner_formatted = f"{tokens[0]} {tokens[-1]}"
+
+                        if validate_person_name(owner_formatted):
+                            lead["founder_name"] = owner_formatted
+                            lead["founder_role"] = "ABN holder (sole trader)"
+                            lead["founder_source_url"] = view_url
+                            lead.setdefault("evidence", []).append({
+                                "field": "founder_name",
+                                "value": owner_formatted,
+                                "source_name": "abr_sole_trader_registry",
+                                "source_url": view_url,
+                                "confidence": 1.0,
+                            })
         except Exception as e:
             logger.debug(f"Could not enrich view details for ABN {lead.get('abn')}: {e}")
         return lead

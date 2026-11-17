@@ -1,6 +1,8 @@
 app:
   name: "au-leads"
   version: "1.0.0"
+  neon_storage_limit_mb: 512
+  use_serper: true
 
 target:
   state: "NSW"

@@ -1,0 +1,31 @@
+sources:
+  abr_bulk_extract:
+    name: "Australian Business Register (ABR) Bulk Extract"
+    status: "active"
+    type: "government_register"
+    rate_limit: "none"
+    compliance: "polite_public_data"
+  abr_lookup_api:
+    name: "ABN Lookup XML/JSON API"
+    status: "active"
+    type: "government_api"
+    rate_limit: "polite_guid_authorized"
+    compliance: "guid_rate_limited"
+  master_plumbers_nsw:
+    name: "Master Plumbers Association NSW Directory"
+    status: "blocked"
+    type: "industry_directory"
+    rate_limit: "blocked"
+    compliance: "server_rate_limits_requests_polite_skip_only"
+  osm_overpass:
+    name: "OpenStreetMap Overpass API"
+    status: "active"
+    type: "open_data"
+    rate_limit: "1_req_per_sec"
+    compliance: "robots_and_tile_limits_respected"
+  website_crawler:
+    name: "First-Party Business Website Crawler"
+    status: "active"
+    type: "first_party_web"
+    rate_limit: "1_req_per_sec_per_domain"
+    compliance: "strict_robots_txt_and_clean_exit"

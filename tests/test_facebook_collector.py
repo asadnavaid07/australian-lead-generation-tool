@@ -28,14 +28,37 @@ def test_fb_extract_mobiles_from_text():
     assert not any("404992750" in m for m in mobiles)
 
 
-def test_fb_search_leads_returns_valid_structure():
-    collector = FacebookLeadCollector(timeout_sec=5)
+def test_fb_search_leads_no_api_key_returns_empty():
+    collector = FacebookLeadCollector(api_key=None, timeout_sec=5)
     leads = collector.search_leads(trade="mechanic", state="QLD", max_results=3)
-    assert len(leads) >= 1
+    assert leads == []
+
+
+def test_fb_search_serper_places_parsing(monkeypatch):
+    collector = FacebookLeadCollector(api_key="mock_key", timeout_sec=5)
+    mock_response = {
+        "places": [
+            {
+                "title": "Brisbane City Mechanics",
+                "phoneNumber": "+61 412 345 678",
+                "website": "https://brisbanemechanics.com.au",
+                "address": "123 Queen St, Brisbane QLD 4000",
+                "rating": 4.8,
+                "ratingCount": 42,
+                "cid": "123456789"
+            }
+        ]
+    }
+    class MockResp:
+        status_code = 200
+        def json(self):
+            return mock_response
+
+    monkeypatch.setattr("httpx.post", lambda *args, **kwargs: MockResp())
+    leads = collector.search_serper_places(trade="mechanic", location="Brisbane", state="QLD", num_results=5)
+    assert len(leads) == 1
     lead = leads[0]
-    assert "business_name" in lead
+    assert lead["business_name"] == "Brisbane City Mechanics"
     assert lead["state"] == "QLD"
-    assert lead["phone"].startswith("+61")
-    assert "phone_type" in lead
-    assert isinstance(lead["is_personal_mobile"], bool)
-    assert lead["website"] is not None and len(lead["website"]) > 0
+    assert lead["phone"] == "+61412345678"
+    assert lead["is_personal_mobile"] is True

@@ -25,6 +25,6 @@ for q in queries:
             norm = normalize_au_phone(m)
             if norm:
                 phones_found.append((it.get('title')[:35], norm))
-    print(f"Query: {q} -> Found {len(phones_found)} personal mobiles:")
+    print(f"Query: {q} -> Found {len(phones_found)} AU mobile numbers:")
     for title, ph in phones_found[:3]:
         print(f"   {title} -> {ph}")

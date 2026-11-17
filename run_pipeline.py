@@ -68,7 +68,7 @@ def run_pipeline(
     # 1.1 Parallel Discovery: Primary Registry Thread + Facebook Lead Search Thread
     print(f"  -> Spawning parallel discovery threads for {trade}s in {state}...", flush=True)
     with ThreadPoolExecutor(max_workers=2) as stage1_executor:
-        # Thread A: Facebook Search Agent (discovers FB pages and personal mobiles)
+        # Thread A: Facebook Search Agent (discovers FB pages and AU mobile numbers)
         future_fb = stage1_executor.submit(
             FacebookLeadCollector(timeout_sec=10, max_workers=4).search_leads,
             trade=trade,
@@ -98,7 +98,7 @@ def run_pipeline(
         # Wait and collect from FB Search Agent
         try:
             fb_leads = future_fb.result()
-            print(f"  ✓ [FB Search Agent] Retrieved {len(fb_leads)} leads with direct personal mobiles (+614...).", flush=True)
+            print(f"  ✓ [FB Search Agent] Retrieved {len(fb_leads)} leads with direct AU mobile numbers (+614...).", flush=True)
             raw_discovered.extend(fb_leads)
         except Exception as e:
             logger.warning(f"Facebook search agent encountered an issue: {e}")
@@ -263,7 +263,7 @@ def run_pipeline(
                     lead["email_published"] = crawl_res["emails"][0]
                     new_emails_count += 1
 
-                # Merge phone: prioritize authentic personal mobile (+614...) over landlines
+                # Merge phone: prioritize authentic AU mobile number (+614...) over landlines
                 crawled_mobile = next((p for p in crawl_res["phones"] if p.startswith("+614")), None)
                 if crawled_mobile:
                     if not lead.get("phone") or not lead["phone"].startswith("+614"):
@@ -281,24 +281,6 @@ def run_pipeline(
                             pass
                     existing_social.update(crawl_res["social_links"])
                     lead["social_links"] = json.dumps(existing_social)
-
-                # If lead has no phone or no mobile, but discovered a Facebook page, enrich mobile via Facebook
-                if (not lead.get("phone") or not lead.get("phone", "").startswith("+614")) and crawl_res.get("social_links", {}).get("facebook"):
-                    fb_url = crawl_res["social_links"]["facebook"]
-                    try:
-                        fb_data = FacebookLeadCollector(timeout_sec=5).scrape_facebook_page(fb_url)
-                        if fb_data.get("mobiles"):
-                            lead["phone"] = fb_data["mobiles"][0]
-                            lead["phone_type"] = "Personal Mobile (+614)"
-                            lead.setdefault("evidence", []).append({
-                                "field": "phone",
-                                "value": lead["phone"],
-                                "source_name": "facebook_page_scraper",
-                                "source_url": fb_url,
-                                "confidence": 0.90,
-                            })
-                    except Exception:
-                        pass
 
                 # Append evidence
                 for ev in crawl_res["evidence"]:
@@ -454,25 +436,27 @@ def run_pipeline(
                 lead.setdefault("evidence", []).append(v["lic_res"]["evidence"])
 
     print(f"  ✓ Email checks: {valid_emails} valid, {risky_emails} risky role/catch-all.", flush=True)
-    print(f"  ✓ Phone checks: {valid_phones} Australian E.164 verified ({valid_mobiles} authentic personal mobiles +614... marked Premium).", flush=True)
+    print(f"  ✓ Phone checks: {valid_phones} Australian E.164 verified ({valid_mobiles} authentic AU mobile numbers +614... marked Premium).", flush=True)
     logger.info(f"Stage 6 complete: {valid_emails} valid emails, {valid_phones} valid phones ({valid_mobiles} mobiles).")
 
     # -------------------------------------------------------------
     # STAGE 7: SCORE & TIER
     # -------------------------------------------------------------
-    print("\n--- [STAGE 7/8] SCORING & TIER ASSIGNMENT (0-100 Multi-Factor Quality Score) ---", flush=True)
+    print("\n--- [STAGE 7/8] SCORING & TIER ASSIGNMENT (Multi-Factor Quality Score & Honest Tiers) ---", flush=True)
     score_weights = config.get("scoring", {}).get("weights")
-    tier_counts = {"Premium": 0, "Standard": 0, "Low": 0}
+    tier_counts = {"Premium A": 0, "Premium B": 0, "Standard": 0, "Low": 0}
 
     for lead in golden_records:
         score, tier, breakdown = calculate_lead_score(lead, config_weights=score_weights)
         lead["score"] = score
         lead["tier"] = tier
+        lead["has_mobile"] = breakdown.get("has_mobile", False)
+        lead["owner_verified"] = breakdown.get("owner_verified", False)
         lead["_score_breakdown"] = breakdown
         tier_counts[tier] = tier_counts.get(tier, 0) + 1
 
-    print(f"  ✓ Tier distribution: Premium: {tier_counts['Premium']}, Standard: {tier_counts['Standard']}, Low: {tier_counts['Low']}", flush=True)
-    logger.info(f"Stage 7 complete: Premium={tier_counts['Premium']}, Standard={tier_counts['Standard']}, Low={tier_counts['Low']}")
+    print(f"  ✓ Tier distribution: Premium A: {tier_counts['Premium A']}, Premium B: {tier_counts['Premium B']}, Standard: {tier_counts['Standard']}, Low: {tier_counts['Low']}", flush=True)
+    logger.info(f"Stage 7 complete: {tier_counts}")
 
     # -------------------------------------------------------------
     # STAGE 8: PERSIST TO DATABASE & EXPORT
@@ -497,6 +481,8 @@ def run_pipeline(
                 biz = existing_biz
                 biz.score = lead["score"]
                 biz.tier = lead["tier"]
+                biz.has_mobile = lead.get("has_mobile", False)
+                biz.owner_verified = lead.get("owner_verified", False)
                 biz.last_verified = datetime.utcnow()
                 if lead.get("email_published"):
                     biz.email_published = lead["email_published"]
@@ -535,6 +521,8 @@ def run_pipeline(
                     social_links=lead.get("social_links"),
                     score=lead["score"],
                     tier=lead["tier"],
+                    has_mobile=lead.get("has_mobile", False),
+                    owner_verified=lead.get("owner_verified", False),
                     first_seen=datetime.utcnow(),
                     last_verified=datetime.utcnow(),
                 )
@@ -563,7 +551,7 @@ def run_pipeline(
     export_res = export_leads(
         golden_records,
         output_dir=config.get("export", {}).get("directory", "exports"),
-        tiers=("Premium", "Standard"),
+        tiers=("Premium A", "Premium B", "Standard"),
         suppression_file=config.get("export", {}).get("suppression_file", "data/suppression.txt"),
     )
     print(f"  ✓ Exported {export_res['exported_count']} leads to:")

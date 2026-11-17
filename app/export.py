@@ -72,12 +72,12 @@ def is_suppressed(lead: Dict[str, Any], suppression_set: Set[str]) -> Tuple[bool
 def export_leads(
     leads: List[Dict[str, Any]],
     output_dir: str = "exports",
-    tiers: Tuple[str, ...] = ("Premium", "Standard"),
+    tiers: Tuple[str, ...] = ("Premium A", "Premium B", "Standard"),
     suppression_file: str = "data/suppression.txt",
     db_session=None,
 ) -> Dict[str, Any]:
     """
-    Filters leads to specified tiers (Premium + Standard by default),
+    Filters leads to specified tiers (Premium A + Premium B + Standard by default),
     applies the suppression list, and exports to dated CSV and XLSX files.
     """
     out_path = Path(output_dir)
@@ -88,7 +88,7 @@ def export_leads(
 
     exportable_rows = []
     suppressed_count = 0
-    tier_counts = {"Premium": 0, "Standard": 0, "Low": 0}
+    tier_counts = {"Premium A": 0, "Premium B": 0, "Standard": 0, "Low": 0}
 
     for lead in leads:
         lead_tier = lead.get("tier", "Low")
@@ -125,7 +125,7 @@ def export_leads(
             "Address": lead.get("address"),
             "Phone": lead.get("phone"),
             "Phone Valid": lead.get("phone_valid", False),
-            "Phone Type": "Personal Mobile (+614)" if (lead.get("phone") or "").startswith("+614") else "Landline/Other",
+            "Phone Type": "AU Mobile Number (+614)" if (lead.get("phone") or "").startswith("+614") else "Landline/Other",
             "Website": lead.get("website"),
             "Website Live": lead.get("website_live", False),
             "Email Published": lead.get("email_published"),

@@ -9,7 +9,7 @@ logger = logging.getLogger(__name__)
 
 def is_au_mobile(raw_or_norm_phone: Optional[str]) -> bool:
     """
-    Checks if a phone number is an authentic Australian personal mobile number.
+    Checks if a phone number is an authentic Australian AU mobile number number.
     In E.164, after the Australia country code (+61), Australian mobiles start with 4:
     +61 4xx xxx xxx (e.g. +61412345678).
     Locally in Australia, mobile numbers start with 04 (e.g. 0412 345 678).

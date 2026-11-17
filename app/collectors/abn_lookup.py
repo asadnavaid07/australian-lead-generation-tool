@@ -223,17 +223,27 @@ class ABNLookupService:
                                     best_match["legal_entity_name"] = ename
 
                             # If entity is an Individual/Sole Trader, extract owner name!
-                            etype_str = best_match.get("entity_type", "")
-                            if "individual" in etype_str.lower() or "sole trader" in etype_str.lower():
+                            # Strict honesty rule: Companies (Pty Ltd) must NEVER be labeled Sole Proprietor
+                            etype_str = (best_match.get("entity_type") or "").lower()
+                            is_company = any(k in etype_str for k in ["company", "pty", "ltd", "corporate", "trust", "partnership"])
+                            if ("individual" in etype_str or "sole trader" in etype_str) and not is_company:
+                                from app.enrich.founder_extract import validate_person_name
                                 raw_owner = best_match.get("legal_entity_name", "")
                                 if "," in raw_owner:
                                     parts = [p.strip() for p in raw_owner.split(",", 1)]
                                     owner_formatted = f"{parts[1]} {parts[0]}".title()
                                 else:
                                     owner_formatted = raw_owner.title()
-                                best_match["founder_name"] = owner_formatted
-                                best_match["founder_role"] = "Sole Proprietor / Legal Owner"
-                                best_match["founder_source_url"] = best_match["source_url"]
+                                
+                                # Format into 2-3 tokens if 4 tokens (e.g. "First M1 M2 Last" -> "First Last")
+                                tokens = owner_formatted.strip().split()
+                                if len(tokens) == 4:
+                                    owner_formatted = f"{tokens[0]} {tokens[-1]}"
+
+                                if validate_person_name(owner_formatted):
+                                    best_match["founder_name"] = owner_formatted
+                                    best_match["founder_role"] = "ABN holder (sole trader)"
+                                    best_match["founder_source_url"] = best_match["source_url"]
                     except Exception as ve:
                         logger.debug(f"Could not fetch ABN View details: {ve}")
 

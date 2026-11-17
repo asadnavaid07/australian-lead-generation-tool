@@ -244,7 +244,7 @@ def run_mass_generation(
             mobiles_in_batch = sum(1 for g in golden_batch if g.get("is_personal_mobile"))
             print(
                 f"   ✓ {len(golden_batch)} leads processed | {newly_saved} new saved to DB | "
-                f"{mobiles_in_batch} 📱 Personal Mobiles (+614)",
+                f"{mobiles_in_batch} 📱 AU Mobile Numbers (+614)",
                 flush=True
             )
 

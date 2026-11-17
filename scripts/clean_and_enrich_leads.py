@@ -210,7 +210,7 @@ def harvest_verified_leads(target_per_combo: int = 15):
                 if batch_added > 0:
                     print(f"   ✓ {city}, {state}: +{batch_added} verified businesses added")
 
-    print(f"\n🎉 Harvesting finished! Added {total_added} verified businesses ({total_mobiles} direct 📱 personal mobiles).")
+    print(f"\n🎉 Harvesting finished! Added {total_added} verified businesses ({total_mobiles} direct 📱 AU mobile numbers).")
 
 
 def run_pipeline():

@@ -8,8 +8,34 @@ from app.enrich.contact_extract import normalize_au_phone
 logger = logging.getLogger(__name__)
 
 
+PLATFORM_DOMAIN_BLOCKLIST = {
+    "google.com",
+    "google.com.au",
+    "facebook.com",
+    "instagram.com",
+    "linkedin.com",
+    "twitter.com",
+    "x.com",
+    "yelp.com",
+    "yelp.com.au",
+    "fresha.com",
+    "bestsalons.com",
+    "yellowpages.com.au",
+    "truelocal.com.au",
+    "womo.com.au",
+    "hipages.com.au",
+    "oneflare.com.au",
+    "localsearch.com.au",
+    "pinnaclepeople.com.au",
+    "bakingbusiness.com.au",
+    "wordpress.com",
+    "blogspot.com",
+    "squarespace.com",
+}
+
+
 def extract_domain(url: Optional[str]) -> Optional[str]:
-    """Extract clean domain name without www or protocol."""
+    """Extract clean domain name without www or protocol, rejecting platform/directory domains."""
     if not url:
         return None
     try:
@@ -18,7 +44,13 @@ def extract_domain(url: Optional[str]) -> Optional[str]:
         parsed = urlparse(url)
         domain = parsed.netloc.lower()
         domain = re.sub(r"^www\.", "", domain)
-        return domain if domain else None
+        if not domain or domain in PLATFORM_DOMAIN_BLOCKLIST:
+            return None
+        # Also reject subdomains of blocked platforms (e.g. m.yelp.com)
+        for blocked in PLATFORM_DOMAIN_BLOCKLIST:
+            if domain == blocked or domain.endswith("." + blocked):
+                return None
+        return domain
     except Exception:
         return None
 

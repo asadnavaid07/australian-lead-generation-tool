@@ -226,3 +226,95 @@ The relational schema is implemented in SQLAlchemy (compatible with both local S
 - **Premium**: Score $\ge 70$
 - **Standard**: Score $45 - 69$
 - **Low**: Score $< 45$
+
+---
+
+## 🚀 24/7 Deployment & Portability Guide (Linux VPS & Windows)
+
+The system is engineered to be 100% portable across Windows local machines and Linux cloud VPS servers (Ubuntu/Debian) with zero Windows-specific paths, environment-variable-only configuration, and non-blocking background daemons.
+
+### Option A: Linux VPS via Docker Compose (Recommended)
+
+1. **Clone repository on your VPS:**
+   ```bash
+   git clone https://github.com/your-username/lead-generation-agent.git /opt/leadgen
+   cd /opt/leadgen
+   ```
+2. **Configure `.env`:**
+   ```bash
+   cp .env.example .env
+   nano .env
+   ```
+   Add your `DATABASE_URL` (Neon Postgres) and `GEMINI_API_KEY`.
+3. **Launch with Docker Compose:**
+   ```bash
+   docker compose up -d --build
+   ```
+4. **Monitor health:**
+   ```bash
+   docker compose ps
+   docker compose logs -f dashboard
+   ```
+   Dashboard is live on `http://<your-vps-ip>:8501`.
+
+---
+
+### Option B: Linux VPS via Native Systemd Services
+
+If running directly on Ubuntu/Debian with Python 3.12:
+
+1. **Create Streamlit Dashboard Service (`/etc/systemd/system/leadgen-dashboard.service`):**
+   ```ini
+   [Unit]
+   Description=Australian Lead Generation Dashboard
+   After=network.target
+
+   [Service]
+   Type=simple
+   User=www-data
+   WorkingDirectory=/opt/leadgen
+   EnvironmentFile=/opt/leadgen/.env
+   ExecStart=/usr/local/bin/streamlit run dashboard/app.py --server.port 8501 --server.address 0.0.0.0 --server.headless true
+   Restart=always
+   RestartSec=5
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+2. **Create Enrichment Worker Service (`/etc/systemd/system/leadgen-enricher.service`):**
+   ```ini
+   [Unit]
+   Description=Lead Enrichment & Owner Finding Worker
+   After=network.target
+
+   [Service]
+   Type=simple
+   User=www-data
+   WorkingDirectory=/opt/leadgen
+   EnvironmentFile=/opt/leadgen/.env
+   ExecStart=/usr/bin/python3 scripts/enrichment_worker.py
+   Restart=always
+   RestartSec=5
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+
+3. **Enable and Start Services:**
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now leadgen-dashboard leadgen-enricher
+   sudo systemctl status leadgen-dashboard leadgen-enricher
+   ```
+
+---
+
+### Option C: Windows 10/11 Local Run
+
+Double click or run `run_system.bat` from PowerShell / Command Prompt:
+```bat
+.\run_system.bat
+```
+This automatically verifies dependencies, initializes the database, and launches the supervisor and Streamlit dashboard in headless mode.
+

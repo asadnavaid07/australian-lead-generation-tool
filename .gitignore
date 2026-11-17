@@ -55,13 +55,22 @@ htmlcov/
 .ruff_cache/
 
 # 5. Database & Generated Leads Data
-# *.db
-# *.db-journal
-# *.sqlite
-# *.sqlite3
-# data/*.db
-# data/*.sqlite*
-# data/raw_osm_leads.json
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/*.db
+data/*.db-*
+data/*.sqlite*
+data/abn_cache/
+data/raw_osm_leads.json
+data/engine_state.json
+data/completed_serper_queries.json
+backup/
+*.zip
+*.part
 
 # 6. Generated Client Exports
 exports/*.csv

@@ -44,7 +44,9 @@ class Business(Base):
     licence_status = Column(String(50), nullable=True)
     social_links = Column(Text, nullable=True)  # JSON-encoded dictionary
     score = Column(Integer, default=0, index=True)
-    tier = Column(String(20), default="Low", index=True)  # Premium, Standard, Low
+    tier = Column(String(20), default="Low", index=True)  # Premium A, Premium B, Standard, Low
+    has_mobile = Column(Boolean, default=False, index=True)
+    owner_verified = Column(Boolean, default=False, index=True)
     first_seen = Column(DateTime, default=datetime.utcnow)
     last_verified = Column(DateTime, default=datetime.utcnow)
 

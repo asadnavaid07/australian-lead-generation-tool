@@ -14,7 +14,8 @@ EXCLUDED_EMAIL_EXTS = {
 
 DISALLOWED_EMAIL_DOMAINS = {
     "example.com", "domain.com", "yourdomain.com", "sentry.io",
-    "wix.com", "wordpress.org", "w3.org", "schema.org", "googleapis.com"
+    "wix.com", "wixpress.com", "wordpress.org", "w3.org", "schema.org", "googleapis.com",
+    "cloudflare.com", "google.com", "facebook.com", "instagram.com"
 }
 
 EMAIL_REGEX = re.compile(
@@ -28,7 +29,7 @@ AU_PHONE_REGEX = re.compile(
     r"\b13(?:[ -]?[0-9]){4}\b"
 )
 
-# Dedicated Australian personal mobile regex pattern:
+# Dedicated Australian AU mobile number regex pattern:
 # Captures numbers starting with 04 (e.g. 0412 345 678, 0412-345-678)
 # and international +61 4 (e.g. +61 412 345 678, +61412345678).
 AU_MOBILE_REGEX = re.compile(
@@ -64,7 +65,7 @@ def extract_emails_from_html(html_text: str, source_domain: Optional[str] = None
             continue
         user, domain = parts
         
-        if domain in DISALLOWED_EMAIL_DOMAINS:
+        if any(domain == d or domain.endswith("." + d) for d in DISALLOWED_EMAIL_DOMAINS):
             continue
         
         # Avoid obvious boilerplate
@@ -126,7 +127,7 @@ def extract_phones_from_html(html_text: str) -> List[str]:
         if norm and norm not in normalized_phones:
             normalized_phones.append(norm)
 
-    # Prioritize authentic Australian personal mobile numbers (+614...) at the front of the list
+    # Prioritize authentic Australian AU mobile number numbers (+614...) at the front of the list
     normalized_phones.sort(key=lambda p: 0 if p.startswith("+614") else 1)
 
     return normalized_phones

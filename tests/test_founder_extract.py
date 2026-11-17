@@ -62,3 +62,22 @@ def test_founder_extractor_rejects_hallucinated_quote():
     extractor = FounderExtractor(mock_llm)
     res = extractor.extract_founder(source_text, "https://example.com/about")
     assert res is None  # Must discard hallucination!
+
+
+def test_person_name_validator():
+    from app.enrich.founder_extract import validate_person_name
+
+    # Valid human names (2-3 capitalized tokens)
+    assert validate_person_name("Mark Johnson") is True
+    assert validate_person_name("Alan Oxford") is True
+    assert validate_person_name("Bruce James Mckechnie") is True
+    assert validate_person_name("Mary-Jane O'Connor") is True
+
+    # Invalid names (stop words, company indicators, wrong token counts)
+    assert validate_person_name("Mark") is False  # Single token
+    assert validate_person_name("Dan Winning and Tim Von Behr") is False  # 6 tokens & 'and'
+    assert validate_person_name("vs Strata Responsibility") is False  # Stop words
+    assert validate_person_name("Tom and his") is False  # Stop words
+    assert validate_person_name("Director William") is False  # Stop word 'director'
+    assert validate_person_name("Sydney Plumbing Services") is False  # Stop words
+    assert validate_person_name("john doe") is False  # Lowercase

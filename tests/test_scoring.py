@@ -2,78 +2,76 @@ import pytest
 from app.scoring import calculate_lead_score
 
 
-def test_premium_lead_score():
+def test_premium_a_lead():
+    # Premium A = has_mobile AND owner_verified
     lead = {
         "business_name": "Premium Plumbing Services",
+        "entity_type": "Individual/Sole Trader",
         "abn": "12345678901",
         "abn_status": "Active",  # +25
-        "licence_number": "185822C",
-        "licence_status": "Current",  # +15
-        "email_published": "contact@premiumplumbing.com.au",
+        "email_published": "alan@premiumplumbing.com.au",
         "email_status": "valid",  # +20
-        "phone": "+61298949623",
-        "phone_valid": True,  # +15
+        "phone": "+61412345678",  # AU mobile
+        "phone_valid": True,  # +15 (2+ sources)
         "website_live": True,  # +10
         "trade_keyword_on_site": True,  # +10
         "founder_name": "Alan Oxford",  # +5
+        "founder_role": "Sole Proprietor / Legal Owner",
+        "founder_source_url": "https://abr.business.gov.au/ABN/View?id=12345678901",
         "evidence": [
             {"field": "phone", "source_name": "src1"},
             {"field": "phone", "source_name": "src2"},
         ]
     }
     score, tier, breakdown = calculate_lead_score(lead)
+    assert tier == "Premium A"
+    assert breakdown["has_mobile"] is True
+    assert breakdown["owner_verified"] is True
+    assert breakdown["licence_confirmed"] == 0  # 0 points until real registry search exists
     assert score == 100
-    assert tier == "Premium"
-    assert breakdown["abn_active"] == 25
-    assert breakdown["licence_confirmed"] == 15
-    assert breakdown["email_valid"] == 20
-    assert breakdown["phone_verified"] == 15
-    assert breakdown["website_live"] == 10
-    assert breakdown["trade_keyword_on_site"] == 10
-    assert breakdown["founder_found"] == 5
 
 
-def test_standard_lead_score():
+def test_premium_b_lead():
+    # Premium B = has_mobile only (never labeled as verified owner)
+    lead = {
+        "business_name": "Dave's Fast Plumbing",
+        "entity_type": "Australian Private Company",
+        "phone": "+61498765432",
+        "phone_valid": True,
+        "website_live": True,
+        "email_published": "info@davesplumbing.com.au",
+        "email_status": "valid",
+    }
+    score, tier, breakdown = calculate_lead_score(lead)
+    assert tier == "Premium B"
+    assert breakdown["has_mobile"] is True
+    assert breakdown["owner_verified"] is False
+
+
+def test_standard_lead():
+    # Standard = has published email or website but no mobile
     lead = {
         "business_name": "Standard Plumbers",
-        "licence_number": "99999C",
-        "licence_status": "Current",  # +15
-        "phone": "+61299998888",
+        "phone": "+61299998888",  # Landline
         "phone_valid": True,
-        "website_live": True,  # +10
-        "email_status": "risky",  # 0 points for risky email
-        "trade_keyword_on_site": True,  # +10
-        "evidence": [{"field": "phone", "source_name": "src1"}]  # +15 with licence
+        "website_live": True,
+        "email_status": "none",
     }
     score, tier, breakdown = calculate_lead_score(lead)
-    assert 45 <= score < 70
     assert tier == "Standard"
+    assert breakdown["has_mobile"] is False
 
 
-def test_low_lead_score():
+def test_low_lead():
+    # Low = no mobile, no website, no email
     lead = {
-        "business_name": "Minimal Discovery Plumber",
-        "phone": "0400000000",
+        "business_name": "Minimal Lead",
+        "phone": None,
         "phone_valid": False,
+        "website": None,
         "website_live": False,
-        "email_status": "none",
+        "email_published": None,
     }
     score, tier, breakdown = calculate_lead_score(lead)
-    assert score < 45
     assert tier == "Low"
-
-
-def test_personal_mobile_marked_premium():
-    # As requested by client: authentic personal numbers starting with 4 after Australia code (+614...)
-    # are automatically elevated to Premium tier
-    lead = {
-        "business_name": "Authentic Tradie Direct Line",
-        "phone": "+61412345678",
-        "phone_valid": True,
-        "website_live": True,  # +10
-        "email_status": "none",
-        "trade_keyword_on_site": False,
-    }
-    score, tier, breakdown = calculate_lead_score(lead)
-    assert tier == "Premium"
-    assert breakdown.get("personal_mobile") == 15
+    assert breakdown["has_mobile"] is False

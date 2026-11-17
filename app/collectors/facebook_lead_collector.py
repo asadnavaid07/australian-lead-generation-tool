@@ -10,11 +10,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-try:
-    from curl_cffi import requests as cffi_requests
-    HAS_CURL_CFFI = True
-except ImportError:
-    HAS_CURL_CFFI = False
+HAS_CURL_CFFI = False
 
 import httpx
 from bs4 import BeautifulSoup
@@ -72,7 +68,7 @@ def parse_au_address(raw_address: str, default_state: str = "NSW", default_subur
 class FacebookLeadCollector:
     """
     High-fidelity lead discovery agent for Australian small businesses:
-    1. Google Search via Serper: Finds Facebook business pages with real personal mobiles (+614...).
+    1. Google Search via Serper: Finds Facebook business pages with real AU mobile numbers (+614...).
     2. Google Local Places via Serper: Finds local tradies with verified phone numbers, addresses, and ratings.
     3. Stealth Facebook Page Scraper: Inspects public Facebook pages for direct phone numbers and emails.
     """
@@ -196,7 +192,7 @@ class FacebookLeadCollector:
                     if any(pat in link_lower for pat in NON_PAGE_URL_PATTERNS):
                         continue
 
-                    # Extract personal mobile numbers from Google search snippet
+                    # Extract AU mobile number numbers from Google search snippet
                     combined_text = f"{title} {snippet}"
                     mobiles = self._extract_mobiles_from_text(combined_text)
                     all_phones = self._extract_all_phones_from_text(combined_text)
@@ -212,6 +208,9 @@ class FacebookLeadCollector:
                     emails = re.findall(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', combined_text)
                     clean_emails = [e.lower() for e in emails if not any(e.endswith(x) for x in ['.png', '.jpg', '.css'])]
 
+                    from app.resolve.entity_match import extract_domain
+                    clean_website = link if extract_domain(link) else None
+
                     seen_names.add(clean_name.lower())
                     leads.append({
                         "business_name": clean_name,
@@ -219,14 +218,15 @@ class FacebookLeadCollector:
                         "phone": primary_phone,
                         "all_phones": all_phones,
                         "email": clean_emails[0] if clean_emails else None,
-                        "website": link,
+                        "website": clean_website,
                         "facebook": link if "facebook.com" in link else None,
                         "state": state.upper(),
                         "suburb": location,
                         "source": "facebook_google_search",
                         "trade": trade.lower(),
+                        "has_mobile": is_mobile,
                         "is_personal_mobile": is_mobile,
-                        "phone_type": "Personal Mobile (+614)" if is_mobile else "Landline/Office",
+                        "phone_type": "AU Mobile Number (+614)" if is_mobile else "Landline/Office",
                         "meta": {
                             "source": "serper_facebook",
                             "google_snippet": snippet,
@@ -274,7 +274,9 @@ class FacebookLeadCollector:
 
                     raw_phone = p.get("phoneNumber", "")
                     norm_phone = normalize_au_phone(raw_phone) if raw_phone else None
-                    website = p.get("website", "")
+                    raw_website = p.get("website", "")
+                    from app.resolve.entity_match import extract_domain
+                    website = raw_website if extract_domain(raw_website) else None
 
                     # High quality threshold: Must have a phone number or a business website!
                     if not norm_phone and not website:
@@ -301,8 +303,9 @@ class FacebookLeadCollector:
                         "suburb": suburb,
                         "source": "google_maps",
                         "trade": trade.lower(),
+                        "has_mobile": is_mobile,
                         "is_personal_mobile": is_mobile,
-                        "phone_type": "Personal Mobile (+614)" if is_mobile else ("Landline/Office" if norm_phone else "Web contact"),
+                        "phone_type": "AU Mobile Number (+614)" if is_mobile else ("Landline/Office" if norm_phone else "Web contact"),
                         "meta": {
                             "source": "google_maps",
                             "rating": rating,
@@ -325,7 +328,7 @@ class FacebookLeadCollector:
         """
         Main entrypoint:
         Collects real leads using Serper Google Search + Google Local Places.
-        Prioritizes authentic Australian personal mobile numbers (+614...).
+        Prioritizes authentic Australian AU mobile number numbers (+614...).
         """
         logger.info(f"[Lead Collector] Searching '{trade}' in '{state}' (Target: {max_results})...")
         locations = STATE_CAPITALS.get(state.upper(), [f"{state} Australia"])
@@ -353,7 +356,7 @@ class FacebookLeadCollector:
                     seen_keys.add(key)
                     all_leads.append(lead)
 
-        # Sort so leads with personal mobiles appear first!
+        # Sort so leads with AU mobile numbers appear first!
         all_leads.sort(key=lambda x: 0 if x.get("is_personal_mobile") else 1)
 
         logger.info(f"[Lead Collector] Successfully collected {len(all_leads)} leads for {trade} in {state}.")

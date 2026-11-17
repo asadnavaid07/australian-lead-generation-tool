@@ -163,11 +163,11 @@ def sync():
     print("=" * 65)
     print(f"Total UI Leads in Neon:        {total_leads}")
     print(f"Leads with Verified Phone:     {with_phone} ({round(with_phone/max(total_leads,1)*100, 1)}%)")
-    print(f"Direct Personal Mobiles (04):  {mobiles} ({round(mobiles/max(total_leads,1)*100, 1)}%)")
+    print(f"Direct AU Mobile Numbers (04):  {mobiles} ({round(mobiles/max(total_leads,1)*100, 1)}%)")
     print("=" * 65)
     print("Category Breakdown:")
     for trade, count, mob in breakdown:
-        print(f"   • {trade.title()}: {count} leads ({mob} personal mobiles)")
+        print(f"   • {trade.title()}: {count} leads ({mob} AU mobile numbers)")
     print("=" * 65)
 
 

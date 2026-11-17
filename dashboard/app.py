@@ -1,338 +1,402 @@
 import os
 import sys
-from pathlib import Path
+import json
+import urllib.parse
 from datetime import datetime
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
+import pg8000.native
+from dotenv import load_dotenv
 
-# Add project root to sys.path
-root_dir = Path(__file__).resolve().parent.parent
-if str(root_dir) not in sys.path:
-    sys.path.insert(0, str(root_dir))
-
-from app.db import get_engine, init_db, get_db_session
-from app.models import Business, Evidence
-from app.export import export_leads
-import subprocess
+load_dotenv()
 
 st.set_page_config(
-    page_title="AU Small Business Lead Intelligence",
+    page_title="AusLeads Executive Live Intelligence | Neon Postgres",
     page_icon="🇦🇺",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed",
 )
 
-# Custom CSS for executive dashboard styling
 st.markdown("""
+<head>
+    <meta http-equiv="refresh" content="15">
+</head>
 <style>
     .main-header {
-        font-size: 2.2rem;
+        font-size: 2.0rem;
         font-weight: 700;
-        color: #0f2b48;
-        margin-bottom: 0.2rem;
+        color: #0f172a;
+        margin-bottom: 0.1rem;
     }
     .sub-header {
-        font-size: 1.05rem;
-        color: #556987;
-        margin-bottom: 1.5rem;
+        font-size: 0.95rem;
+        color: #64748b;
+        margin-bottom: 1.2rem;
     }
-    .metric-card {
+    .metric-box {
         background-color: #f8fafc;
         border: 1px solid #e2e8f0;
         border-radius: 8px;
-        padding: 1rem;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.05);
-    }
-    .stButton>button {
-        border-radius: 6px;
-        font-weight: 600;
+        padding: 0.75rem 1rem;
+        text-align: center;
     }
 </style>
 """, unsafe_allow_html=True)
 
-
-@st.cache_data(ttl=15)
-def load_leads_from_db():
-    init_db()
-    with get_db_session() as session:
-        businesses = session.query(Business).all()
-        data = []
-        for b in businesses:
-            data.append({
-                "id": b.id,
-                "business_name": b.business_name,
-                "trading_name": b.trading_name,
-                "abn": b.abn,
-                "abn_status": b.abn_status,
-                "entity_type": b.entity_type or "Unknown",
-                "trade": b.trade,
-                "state": b.state,
-                "suburb": b.suburb or "Unknown",
-                "postcode": b.postcode,
-                "address": b.address,
-                "phone": b.phone,
-                "phone_valid": b.phone_valid,
-                "website": b.website,
-                "website_live": b.website_live,
-                "email_published": b.email_published,
-                "email_status": b.email_status,
-                "founder_name": b.founder_name,
-                "founder_role": b.founder_role,
-                "founder_source_url": b.founder_source_url,
-                "licence_number": b.licence_number,
-                "licence_status": b.licence_status,
-                "score": b.score,
-                "tier": b.tier,
-                "first_seen": b.first_seen,
-                "last_verified": b.last_verified,
-            })
-        df_raw = pd.DataFrame(data)
-        if not df_raw.empty:
-            df_raw["decision_maker"] = df_raw["founder_name"].apply(
-                lambda n: f"👤 {n}" if n and str(n).strip() else "🏢 Front-Desk / Receptionist"
-            )
-            df_raw["contact_type"] = df_raw.apply(
-                lambda row: row["founder_role"] if (row["founder_name"] and str(row["founder_name"]).strip()) else "General Front-Desk",
-                axis=1,
-            )
-            df_raw["is_mobile"] = df_raw["phone"].apply(
-                lambda p: bool(p and (str(p).startswith("+614") or str(p).startswith("04")))
-            )
-            df_raw["phone_display"] = df_raw.apply(
-                lambda row: f"📱 {row['phone']}" if row["is_mobile"] else (f"📞 {row['phone']}" if row["phone"] else "—"),
-                axis=1,
-            )
-        return df_raw
-
-
-def load_evidence_for_biz(biz_id: int):
-    with get_db_session() as session:
-        records = session.query(Evidence).filter(Evidence.business_id == biz_id).all()
-        return [
-            {
-                "Field": r.field,
-                "Value": r.value,
-                "Source": r.source_name,
-                "Source URL": r.source_url,
-                "Confidence": f"{int(r.confidence * 100)}%",
-                "Retrieved At": r.retrieved_at.strftime("%Y-%m-%d %H:%M"),
-            }
-            for r in records
-        ]
-
-
-# Header
-st.markdown('<div class="main-header">🇦🇺 Australia Verified Business Lead Intelligence</div>', unsafe_allow_html=True)
-st.markdown('<div class="sub-header">Fully compliant (Spam Act 2003), zero-guess, 100% verified leads with field-level provenance.</div>', unsafe_allow_html=True)
-
-df = load_leads_from_db()
-
-if df.empty:
-    st.warning("⚠️ No leads found in database yet. Click 'Run Discovery Now' below to populate real NSW plumbers!")
-    if st.button("🚀 Run Discovery Pipeline Now", type="primary"):
-        with st.spinner("Running full discovery and verification pipeline..."):
-            subprocess.run([sys.executable, "run_pipeline.py", "--limit", "200"], check=False)
-        st.success("Discovery completed!")
-        st.cache_data.clear()
-        st.rerun()
-    st.stop()
-
-# --- TOP KPI METRICS ---
-total_leads = len(df)
-abn_count = int((df["abn"].notna() & (df["abn"] != "")).sum())
-abn_pct = (abn_count / total_leads * 100) if total_leads else 0
-founder_count = int((df["founder_name"].notna() & (df["founder_name"] != "")).sum())
-founder_pct = (founder_count / total_leads * 100) if total_leads else 0
-phone_pct = (df["phone_valid"] == True).mean() * 100
-email_pct = (df["email_published"].notna() & (df["email_published"] != "")).mean() * 100
-mobile_count = int(df["is_mobile"].sum()) if "is_mobile" in df else 0
-mobile_pct = (mobile_count / total_leads * 100) if total_leads else 0
-
-kpi1, kpi2, kpi3, kpi4, kpi5 = st.columns(5)
-with kpi1:
-    st.metric("Total Businesses", f"{total_leads:,}")
-with kpi2:
-    st.metric("ABN Verified Active", f"{abn_count} ({abn_pct:.1f}%)")
-with kpi3:
-    st.metric("🎯 Direct Owners Found", f"{founder_count} ({founder_pct:.1f}%)")
-with kpi4:
-    st.metric("Published Emails", f"{email_pct:.1f}%")
-with kpi5:
-    st.metric("📱 Personal Mobiles", f"{mobile_count} ({mobile_pct:.1f}%)")
-
-st.markdown("---")
-
-# --- SIDEBAR FILTERS ---
-st.sidebar.header("🔍 Filters & Controls")
-
-# State & Trade
-states = sorted(list(df["state"].dropna().unique()))
-selected_states = st.sidebar.multiselect("State", states, default=states)
-
-trades = sorted(list(df["trade"].dropna().unique()))
-selected_trades = st.sidebar.multiselect("Trade", trades, default=trades)
-
-# Tier filter
-tiers = ["Premium", "Standard", "Low"]
-selected_tiers = st.sidebar.multiselect("Tier", tiers, default=["Premium", "Standard", "Low"])
-
-# Score Slider
-score_range = st.sidebar.slider("Score Range", 0, 100, (0, 100))
-
-# Suburb filter
-all_suburbs = sorted([s for s in df["suburb"].unique() if s and s != "Unknown"])
-selected_suburbs = st.sidebar.multiselect("Filter by Suburb", all_suburbs, default=[])
-
-# Boolean flags
-has_founder = st.sidebar.checkbox("🎯 Only Direct Owners / Founders (No Receptionists)", value=False)
-only_mobile = st.sidebar.checkbox("📱 Only Personal Direct Mobiles (+614...)", value=False)
-has_email = st.sidebar.checkbox("Has Published Email", value=False)
-has_licence = st.sidebar.checkbox("Has Contractors Licence", value=False)
-
-# Entity Structure filter
-all_entities = sorted([e for e in df["entity_type"].dropna().unique() if e and e != "Unknown"])
-if all_entities:
-    selected_entities = st.sidebar.multiselect("Entity Structure", all_entities, default=all_entities)
-else:
-    selected_entities = []
-
-# Actions in sidebar
-st.sidebar.markdown("---")
-st.sidebar.subheader("⚙️ Pipeline Actions")
-run_trade = st.sidebar.selectbox(
-    "Select Trade to Discover",
-    ["electrician", "builder", "painter", "roofer", "mechanic", "locksmith", "solar", "plumber"],
-    index=0,
-)
-run_limit = st.sidebar.slider("Batch Size for Live Demo", min_value=10, max_value=100, value=25, step=5)
-
-if st.sidebar.button("▶️ Run Live Discovery Now", type="primary"):
-    with st.spinner(f"Discovering & verifying {run_trade} leads in NSW..."):
-        subprocess.run(
-            [sys.executable, "-u", "run_pipeline.py", "--trade", run_trade, "--limit", str(run_limit)],
-            check=False,
-        )
-    st.success(f"Discovered and verified {run_trade} leads!")
-    st.cache_data.clear()
-    st.rerun()
-
-if st.sidebar.button("🔄 Refresh Table"):
-    st.cache_data.clear()
-    st.rerun()
-
-# Apply Filters
-filtered_df = df[
-    df["state"].isin(selected_states)
-    & df["trade"].isin(selected_trades)
-    & df["tier"].isin(selected_tiers)
-    & (df["score"] >= score_range[0])
-    & (df["score"] <= score_range[1])
-]
-
-if selected_suburbs:
-    filtered_df = filtered_df[filtered_df["suburb"].isin(selected_suburbs)]
-
-if selected_entities:
-    filtered_df = filtered_df[filtered_df["entity_type"].isin(selected_entities)]
-
-if has_founder:
-    filtered_df = filtered_df[filtered_df["founder_name"].notna() & (filtered_df["founder_name"] != "")]
-
-if only_mobile:
-    filtered_df = filtered_df[filtered_df["is_mobile"] == True]
-
-if has_email:
-    filtered_df = filtered_df[filtered_df["email_published"].notna() & (filtered_df["email_published"] != "")]
-
-if has_licence:
-    filtered_df = filtered_df[filtered_df["licence_number"].notna() & (filtered_df["licence_number"] != "")]
-
-# --- CHARTS SECTION ---
-c1, c2 = st.columns([1, 1])
-
-with c1:
-    st.subheader("📍 Leads by Score Tier")
-    tier_counts = filtered_df["tier"].value_counts().reset_index()
-    tier_counts.columns = ["Tier", "Count"]
-    st.bar_chart(tier_counts.set_index("Tier"), color="#0f2b48")
-
-with c2:
-    st.subheader("🏙️ Top Suburbs by Lead Density")
-    top_suburbs = (
-        filtered_df[filtered_df["suburb"] != "Unknown"]["suburb"]
-        .value_counts()
-        .head(10)
-        .reset_index()
+def get_pg_connection():
+    db_url = os.getenv("DATABASE_URL")
+    if not db_url:
+        st.error("DATABASE_URL environment variable missing in .env!")
+        st.stop()
+    parsed = urllib.parse.urlparse(db_url)
+    return pg8000.native.Connection(
+        user=parsed.username,
+        password=parsed.password,
+        host=parsed.hostname,
+        port=parsed.port or 5432,
+        database=parsed.path[1:],
+        ssl_context=True,
     )
-    top_suburbs.columns = ["Suburb", "Count"]
-    st.bar_chart(top_suburbs.set_index("Suburb"), color="#2563eb")
+
+@st.cache_data(ttl=5)
+def fetch_neon_stats():
+    pg = get_pg_connection()
+    try:
+        row = pg.run("""
+            SELECT 
+                count(*) as total,
+                count(*) FILTER (WHERE trust_level IN ('medium', 'high')) as verified_headline,
+                count(*) FILTER (WHERE trust_level = 'low' OR trust_level IS NULL) as low_trust,
+                count(*) FILTER (WHERE owner_verified = TRUE) as owners_total,
+                count(*) FILTER (WHERE owner_verified = TRUE AND (owner_source ILIKE '%abr%' OR owner_source ILIKE '%abn%')) as owners_abn,
+                count(*) FILTER (WHERE owner_verified = TRUE AND (owner_source ILIKE '%website%' OR owner_source ILIKE '%llm%' OR owner_source ILIKE '%candidate%')) as owners_website,
+                count(*) FILTER (WHERE lead_stage IN ('enriched', 'verified_owner')) as enriched,
+                count(*) FILTER (WHERE tier = 'Premium A') as premium_a,
+                count(*) FILTER (WHERE tier = 'Premium B') as premium_b,
+                count(*) FILTER (WHERE has_mobile = TRUE) as with_mobile,
+                count(*) FILTER (WHERE email_published IS NOT NULL AND trim(email_published) != '') as with_email
+            FROM businesses;
+        """)[0]
+        cols = [
+            "total", "verified_headline", "low_trust", "owners_total", "owners_abn",
+            "owners_website", "enriched", "premium_a", "premium_b", "with_mobile", "with_email"
+        ]
+        return dict(zip(cols, row))
+    finally:
+        pg.close()
+
+@st.cache_data(ttl=5)
+def fetch_worker_health():
+    pg = get_pg_connection()
+    try:
+        q_row = pg.run("""
+            SELECT 
+                count(*) FILTER (WHERE status = 'pending') as pending,
+                count(*) FILTER (WHERE status = 'leased') as leased,
+                count(*) FILTER (WHERE status = 'done') as done,
+                count(*) FILTER (WHERE status = 'failed') as failed
+            FROM job_queue;
+        """)[0]
+        workers = pg.run("""
+            SELECT worker_name, status, last_heartbeat, 
+                   EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_heartbeat))::int as seconds_ago
+            FROM worker_heartbeats
+            ORDER BY last_heartbeat DESC;
+        """)
+        return {
+            "pending": q_row[0],
+            "leased": q_row[1],
+            "done": q_row[2],
+            "failed": q_row[3],
+            "workers": workers,
+        }
+    except Exception:
+        return {"pending": 0, "leased": 0, "done": 0, "failed": 0, "workers": []}
+    finally:
+        pg.close()
+
+@st.cache_data(ttl=5)
+def fetch_latest_owners():
+    pg = get_pg_connection()
+    try:
+        rows = pg.run("""
+            SELECT o.id, b.business_name, o.display_name, o.role, o.source, o.evidence_quote, o.created_at
+            FROM owners o
+            JOIN businesses b ON b.id = o.business_id
+            ORDER BY o.id DESC
+            LIMIT 10;
+        """)
+        cols = ["id", "business_name", "display_name", "role", "source", "evidence_quote", "created_at"]
+        return [dict(zip(cols, r)) for r in rows]
+    except Exception:
+        return []
+    finally:
+        pg.close()
+
+@st.cache_data(ttl=5)
+def fetch_leads_feed(filter_mode: str = "enriched"):
+    pg = get_pg_connection()
+    try:
+        where_clause = ""
+        if filter_mode == "owners":
+            where_clause = "WHERE b.owner_verified = TRUE"
+        elif filter_mode == "premium":
+            where_clause = "WHERE b.tier IN ('Premium A', 'Premium B')"
+        elif filter_mode == "enriched":
+            where_clause = "WHERE (b.lead_stage IN ('enriched', 'verified_owner') OR b.phone_e164 IS NOT NULL OR b.email_published IS NOT NULL)"
+
+        rows = pg.run(f"""
+            SELECT 
+                b.id,
+                b.business_name,
+                b.lead_stage,
+                b.trust_level,
+                b.phone_e164,
+                b.has_mobile,
+                b.email_published,
+                b.owner_display_name,
+                b.owner_verified,
+                b.abn,
+                b.trade,
+                b.state,
+                b.suburb,
+                b.tier,
+                b.score,
+                b.source_names::text as all_sources,
+                b.website
+            FROM businesses b
+            {where_clause}
+            ORDER BY b.owner_verified DESC, (b.phone_e164 IS NOT NULL) DESC, (b.email_published IS NOT NULL) DESC, b.id DESC
+            LIMIT 50;
+        """)
+        cols = [
+            "id", "business_name", "lead_stage", "trust_level", "phone", "has_mobile",
+            "email", "owner", "owner_verified", "abn", "trade", "state", "suburb",
+            "tier", "score", "all_sources", "website"
+        ]
+        return pd.DataFrame([dict(zip(cols, r)) for r in rows])
+    finally:
+        pg.close()
+
+# UI Layout
+st.markdown('<div class="main-header">🇦🇺 AusLeads Executive Live Intelligence</div>', unsafe_allow_html=True)
+st.markdown(f'<div class="sub-header">Connected to <b>Neon Serverless Postgres</b> | Auto-refreshing every 15s | Time: {datetime.now().strftime("%H:%M:%S")}</div>', unsafe_allow_html=True)
+
+stats = fetch_neon_stats()
+health = fetch_worker_health()
+
+# Metrics Row 1: Core Leads & Trust
+c1, c2, c3, c4, c5, c6 = st.columns(6)
+with c1:
+    st.metric("Verified Leads (Med/High)", f"{stats['verified_headline']:,}", help="Trust level medium (Google Maps) or high (ABN/Site)")
+with c2:
+    st.metric("Total in DB", f"{stats['total']:,}")
+with c3:
+    st.metric("Low Trust Leads", f"{stats['low_trust']:,}", help="Snippets or unverified external sources")
+with c4:
+    st.metric("Enriched Leads", f"{stats['enriched']:,}")
+with c5:
+    st.metric("Authentic 04 Mobiles", f"{stats['with_mobile']:,}")
+with c6:
+    st.metric("Published Emails", f"{stats['with_email']:,}")
+
+# Metrics Row 2: Owner Extraction & Queue
+o1, o2, o3, o4, o5, o6 = st.columns(6)
+with o1:
+    st.metric("Verified Owners Total", f"{stats['owners_total']:,}")
+with o2:
+    st.metric("Owners via ABN Register", f"{stats['owners_abn']:,}")
+with o3:
+    st.metric("Owners via Website Crawl", f"{stats['owners_website']:,}")
+with o4:
+    st.metric("Enrichment Queue Depth", f"{health['pending']:,}")
+with o5:
+    st.metric("Leased Jobs", f"{health['leased']:,}")
+with o6:
+    st.metric("Jobs Done", f"{health['done']:,}")
 
 st.markdown("---")
 
-# --- LEADS TABLE & EXPORT ---
-col_head, col_exp = st.columns([3, 1])
-with col_head:
-    st.subheader(f"📋 Verified Business Leads ({len(filtered_df):,} matching leads)")
+# Worker Health & Controls
+h_col, ctrl_col = st.columns([2, 1])
+with h_col:
+    st.subheader("⚡ Active Worker Health & Heartbeats")
+    if health["workers"]:
+        w_items = []
+        for w in health["workers"]:
+            w_name, status, last_seen, sec_ago = w[0], w[1], w[2], w[3]
+            icon = "🟢" if sec_ago < 60 else ("🟡" if sec_ago < 180 else "🔴")
+            w_items.append(f"{icon} **{w_name}**: {status} (last seen {sec_ago}s ago)")
+        st.markdown(" · ".join(w_items))
+    else:
+        st.info("No active worker heartbeats recorded yet.")
 
-with col_exp:
-    # Export button
-    csv_bytes = filtered_df.to_csv(index=False).encode("utf-8-sig")
+with ctrl_col:
+    STATE_FILE_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "engine_state.json")
+    def get_engine_state():
+        if os.path.exists(STATE_FILE_PATH):
+            try:
+                with open(STATE_FILE_PATH, "r", encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
+        return {"paused": False}
+
+    def set_engine_state(paused: bool):
+        os.makedirs(os.path.dirname(STATE_FILE_PATH), exist_ok=True)
+        with open(STATE_FILE_PATH, "w", encoding="utf-8") as f:
+            json.dump({"paused": paused, "updated_at": datetime.now().isoformat()}, f, indent=2)
+
+    current_state = get_engine_state()
+    is_paused = current_state.get("paused", False)
+    if is_paused:
+        st.warning("⏸️ Harvester: PAUSED (zero credits)")
+        if st.button("▶️ Resume Harvester"):
+            set_engine_state(False)
+            st.rerun()
+    else:
+        st.success("🟢 Harvester: ACTIVE")
+        if st.button("⏸️ Pause Harvester"):
+            set_engine_state(True)
+            st.rerun()
+
+st.markdown("---")
+
+# Latest Owners Found Table
+st.subheader("👑 Latest Owners Found (Live Verifications)")
+owners_list = fetch_latest_owners()
+if owners_list:
+    df_owners = pd.DataFrame(owners_list)
+    df_owners["created_at"] = df_owners["created_at"].astype(str)
+    st.dataframe(
+        df_owners[["business_name", "display_name", "role", "source", "evidence_quote", "created_at"]],
+        column_config={
+            "business_name": "Business Name",
+            "display_name": "Verified Owner",
+            "role": "Role",
+            "source": "Source",
+            "evidence_quote": "Verbatim Evidence Quote",
+            "created_at": "Found At",
+        },
+        use_container_width=True,
+        hide_index=True,
+    )
+else:
+    st.info("No owners extracted yet. Enrichment worker is currently scanning websites.")
+
+st.markdown("---")
+
+# Lead Feed Table
+st.subheader("📋 Lead Intelligence Feed with Source Provenance")
+feed_mode = st.radio(
+    "Filter Feed:",
+    ["👤 Verified Owners Only", "⭐ Contact-Ready (Phones/Emails)", "👑 Premium A & B", "🌐 All Leads"],
+    horizontal=True,
+    label_visibility="collapsed"
+)
+mode_dict = {
+    "👤 Verified Owners Only": "owners",
+    "⭐ Contact-Ready (Phones/Emails)": "enriched",
+    "👑 Premium A & B": "premium",
+    "🌐 All Leads": "all",
+}
+
+df_feed = fetch_leads_feed(filter_mode=mode_dict.get(feed_mode, "enriched"))
+
+if not df_feed.empty:
+    # CSV Export Button with all source provenance
+    csv_bytes = df_feed.to_csv(index=False).encode('utf-8')
     st.download_button(
-        label="📥 Export Filtered CSV",
+        label="📥 Export Current Feed to CSV (with Source Provenance)",
         data=csv_bytes,
-        file_name=f"au_leads_export_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}.csv",
+        file_name=f"ausleads_export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
         mime="text/csv",
     )
 
-display_cols = [
-    "id",
-    "business_name",
-    "decision_maker",
-    "contact_type",
-    "abn",
-    "phone_display",
-    "email_published",
-    "suburb",
-    "licence_number",
-    "score",
-    "tier",
-]
-
-st.dataframe(
-    filtered_df[display_cols],
-    use_container_width=True,
-    hide_index=True,
-    column_config={
-        "id": st.column_config.NumberColumn("ID", width="small"),
-        "business_name": st.column_config.TextColumn("Business Name", width="medium"),
-        "decision_maker": st.column_config.TextColumn("Decision Maker / Contact", width="medium"),
-        "contact_type": st.column_config.TextColumn("Role / Position", width="small"),
-        "abn": st.column_config.TextColumn("ABN (ATO Verified)"),
-        "phone_display": st.column_config.TextColumn("Phone (📱 Mobile / 📞 Landline)"),
-        "email_published": st.column_config.TextColumn("Published Email"),
-        "suburb": st.column_config.TextColumn("Suburb"),
-        "licence_number": st.column_config.TextColumn("Licence #"),
-        "score": st.column_config.ProgressColumn("Score", min_value=0, max_value=100, format="%d"),
-        "tier": st.column_config.TextColumn("Tier"),
-    },
-)
-
-# --- PER-LEAD EVIDENCE PANEL ---
-st.markdown("---")
-st.subheader("🔍 Field-Level Evidence & Provenance Inspector")
-st.caption("Inspect the exact source URL, retrieval timestamp, and confidence score for any individual lead.")
-
-if not filtered_df.empty:
-    biz_options = dict(zip(filtered_df["id"], filtered_df["business_name"]))
-    selected_biz_id = st.selectbox(
-        "Select Business to inspect evidence trail:",
-        options=list(biz_options.keys()),
-        format_func=lambda x: f"ID {x} — {biz_options[x]}",
-    )
-
-    if selected_biz_id:
-        evidence_records = load_evidence_for_biz(selected_biz_id)
-        if evidence_records:
-            st.table(pd.DataFrame(evidence_records))
+    rows_html = []
+    for _, r in df_feed.iterrows():
+        tier_str = str(r["tier"])
+        if tier_str == "Premium A":
+            tier_badge = '<span style="background-color:#dcfce7; color:#166534; padding:2px 8px; border-radius:4px; font-weight:700; font-size:0.75rem;">⭐ Prem A</span>'
+        elif tier_str == "Premium B":
+            tier_badge = '<span style="background-color:#e0e7ff; color:#3730a3; padding:2px 8px; border-radius:4px; font-weight:600; font-size:0.75rem;">⚡ Prem B</span>'
+        elif tier_str == "Standard":
+            tier_badge = '<span style="background-color:#f1f5f9; color:#475569; padding:2px 8px; border-radius:4px; font-size:0.75rem;">Standard</span>'
         else:
-            st.info("No evidence records attached to this business ID.")
+            tier_badge = '<span style="background-color:#f8fafc; color:#64748b; padding:2px 6px; border-radius:4px; font-size:0.75rem; border:1px solid #e2e8f0;">Low</span>'
+
+        trust_str = str(r.get("trust_level") or "medium")
+        if trust_str == "high":
+            trust_badge = '<span style="background-color:#dcfce7; color:#166534; padding:2px 6px; border-radius:4px; font-weight:600; font-size:0.7rem;">HIGH</span>'
+        elif trust_str == "medium":
+            trust_badge = '<span style="background-color:#f1f5f9; color:#334155; padding:2px 6px; border-radius:4px; font-size:0.7rem;">MED</span>'
+        else:
+            trust_badge = '<span style="background-color:#fee2e2; color:#991b1b; padding:2px 6px; border-radius:4px; font-size:0.7rem;">LOW</span>'
+
+        phone_val = f"📱 {r['phone']}" if r["has_mobile"] else (f"📞 {r['phone']}" if r["phone"] else "—")
+        email_val = f'<a href="mailto:{r["email"]}" style="color:#2563eb; text-decoration:none;">{r["email"]}</a>' if r["email"] else '—'
+        owner_val = f"<b>👤 {r['owner']}</b>" if (r["owner"] and r["owner_verified"]) else (f"👤 {r['owner']}" if r["owner"] else "—")
+        abn_val = str(r["abn"]) if r["abn"] else "—"
+        sources_val = str(r.get("all_sources") or "—").replace("{", "").replace("}", "")
+        web_link = f'<a href="{r["website"]}" target="_blank" style="color:#2563eb; text-decoration:none;">Link ↗</a>' if r["website"] else "—"
+        biz_name = str(r["business_name"]).replace("<", "&lt;").replace(">", "&gt;")
+
+        row_str = f"""<tr style="border-bottom:1px solid #f1f5f9;">
+            <td style="padding:6px 8px;"><code>{r["id"]}</code></td>
+            <td style="padding:6px 8px;"><b>{biz_name}</b></td>
+            <td style="padding:6px 8px;">{tier_badge}</td>
+            <td style="padding:6px 8px;">{trust_badge}</td>
+            <td style="padding:6px 8px; white-space:nowrap;">{phone_val}</td>
+            <td style="padding:6px 8px;">{email_val}</td>
+            <td style="padding:6px 8px; white-space:nowrap;">{owner_val}</td>
+            <td style="padding:6px 8px;"><code>{abn_val}</code></td>
+            <td style="padding:6px 8px;">{r["trade"] or "—"}</td>
+            <td style="padding:6px 8px;">{r.get("suburb") or r.get("state") or "—"}</td>
+            <td style="padding:6px 8px;"><small>{sources_val}</small></td>
+            <td style="padding:6px 8px;">{web_link}</td>
+        </tr>"""
+        rows_html.append(row_str)
+
+    tbody_str = "".join(rows_html)
+    table_html = f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; margin: 0; padding: 0; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 0.82rem; text-align: left; background: #ffffff; }}
+  th {{ background-color: #f8fafc; color: #475569; padding: 8px 8px; border-bottom: 2px solid #e2e8f0; font-weight: 600; white-space: nowrap; }}
+  td {{ vertical-align: middle; }}
+  tr:hover {{ background-color: #f8fafc; }}
+</style>
+</head>
+<body>
+<div style="overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
+<table>
+<thead>
+<tr>
+  <th>ID</th>
+  <th>Business Name</th>
+  <th>Tier</th>
+  <th>Trust</th>
+  <th>Phone</th>
+  <th>Email</th>
+  <th>Owner</th>
+  <th>ABN</th>
+  <th>Trade</th>
+  <th>Location</th>
+  <th>All Sources</th>
+  <th>Website</th>
+</tr>
+</thead>
+<tbody>
+{tbody_str}
+</tbody>
+</table>
+</div>
+</body>
+</html>"""
+    components.html(table_html, height=700, scrolling=True)
+else:
+    st.info("No leads matching selected filter.")

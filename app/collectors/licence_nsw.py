@@ -209,43 +209,17 @@ class NSWLicenceChecker:
             )
             return None
 
-        # Strategy 1 — Accredited association source: accept without portal probe
-        if source_name and source_name.lower() in _ACCREDITED_SOURCES:
-            logger.debug(
-                f"Accepting licence '{clean_licence}' from accredited source "
-                f"'{source_name}' for '{business_name}' (trade={trade})."
-            )
-            return {
-                "licence_number": clean_licence,
-                "licence_status": "Current",
-                "register_url": NSW_VERIFY_URL,
-                "evidence": {
-                    "field": "licence_number",
-                    "value": clean_licence,
-                    "source_name": source_name,
-                    "source_url": NSW_VERIFY_URL,
-                    "confidence": 0.90,
-                },
-            }
-
-        # Strategy 2 — Live government portal probe
-        if self._check_portal():
-            return {
-                "licence_number": clean_licence,
-                "licence_status": "Current",
-                "register_url": NSW_VERIFY_URL,
-                "evidence": {
-                    "field": "licence_number",
-                    "value": clean_licence,
-                    "source_name": "nsw_fair_trading",
-                    "source_url": NSW_VERIFY_URL,
-                    "confidence": 0.95,
-                },
-            }
-
-        # Neither strategy succeeded
-        logger.debug(
-            f"Could not verify licence '{clean_licence}' for '{business_name}': "
-            f"source is not accredited and government portal is unreachable."
-        )
-        return None
+        # Per honesty rule: A licence is confirmed ONLY if real register search returned
+        # that licence holder. Otherwise store licence_claimed from website text with status "unverified".
+        return {
+            "licence_number": clean_licence,
+            "licence_status": "unverified",
+            "register_url": NSW_VERIFY_URL,
+            "evidence": {
+                "field": "licence_claimed",
+                "value": clean_licence,
+                "source_name": source_name or "website_crawler",
+                "source_url": NSW_VERIFY_URL,
+                "confidence": 0.50,
+            },
+        }
