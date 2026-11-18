@@ -137,6 +137,8 @@ class SerperLeadHarvester:
         self.seen_phones: Set[str] = set()
         self.completed_queries: Set[str] = self._load_completed_queries()
         self._load_existing_keys()
+        self.last_alert_time: float = 0.0
+        self.alert_active: bool = False
 
     def _load_completed_queries(self) -> Set[str]:
         if COMPLETED_QUERIES_FILE.exists():
@@ -196,6 +198,137 @@ class SerperLeadHarvester:
         except Exception as e:
             logger.warning(f"Failed to pre-load existing keys: {e}")
 
+    def notify_credits_exhausted(self, query: str = ""):
+        now = time.time()
+        # Cooldown: send external alert at most once every 30 minutes while still exhausted
+        should_send_external = (now - self.last_alert_time >= 1800) or not self.alert_active
+        self.last_alert_time = now
+        self.alert_active = True
+
+        banner = f"""
+================================================================================
+  [ALERT] ALL SERPER API CREDITS EXHAUSTED!
+  Harvester is now PAUSED on query: "{query}"
+
+  ACTION REQUIRED:
+  1. Open your .env file on the VPS: nano .env
+  2. Add or update SERPER_API_KEY=your_new_key (or comma-separated SERPER_API_KEYS)
+  3. Save the file.
+  The harvester will automatically detect the new key and resume immediately!
+================================================================================
+"""
+        logger.error(banner)
+
+        # 1. Update Neon DB worker_heartbeats with prominent alert
+        try:
+            det = {
+                "alert": "CREDITS_EXHAUSTED",
+                "message": "All Serper API keys exhausted. Please update SERPER_API_KEY in .env",
+                "paused_at": datetime.now(timezone.utc).isoformat(),
+                "query": query,
+            }
+            det_json = json.dumps(det).replace("'", "''")
+            self.execute_sql(f"""
+                INSERT INTO worker_heartbeats (worker_name, worker_id, status, last_heartbeat, details)
+                VALUES ('serper_harvester', 'harvester-alert', 'CREDITS_EXHAUSTED', CURRENT_TIMESTAMP, '{det_json}'::jsonb)
+                ON CONFLICT (worker_name) DO UPDATE SET
+                    status = 'CREDITS_EXHAUSTED',
+                    last_heartbeat = CURRENT_TIMESTAMP,
+                    details = EXCLUDED.details;
+            """)
+        except Exception as e:
+            logger.debug(f"Could not record exhaustion heartbeat: {e}")
+
+        if not should_send_external:
+            return
+
+        # 2. Webhook Notification (Discord / Slack / Telegram) if configured in .env
+        webhook_url = os.getenv("ALERT_WEBHOOK_URL")
+        if webhook_url:
+            try:
+                alert_text = (
+                    f"🚨 **[AU Leads Alert] Serper API Credits Exhausted!**\n"
+                    f"All configured Serper keys have 0 credits remaining.\n"
+                    f"**Action Required:** Update `SERPER_API_KEY` in `.env` on your VPS.\n"
+                    f"The harvester is standing by and will automatically resume once updated."
+                )
+                payload = {"content": alert_text, "text": alert_text}
+                httpx.post(webhook_url, json=payload, timeout=8)
+                logger.info("Sent credit exhaustion alert to webhook.")
+            except Exception as we:
+                logger.warning(f"Failed to send webhook alert: {we}")
+
+        # 3. Email Notification via SMTP if configured in .env
+        email_to = os.getenv("ALERT_EMAIL_TO")
+        smtp_host = os.getenv("SMTP_HOST")
+        if email_to and smtp_host:
+            try:
+                import smtplib
+                from email.mime.text import MIMEText
+                from email.mime.multipart import MIMEMultipart
+
+                smtp_port = int(os.getenv("SMTP_PORT", 587))
+                smtp_user = os.getenv("SMTP_USER", "")
+                smtp_pass = os.getenv("SMTP_PASSWORD", "")
+                sender = os.getenv("ALERT_EMAIL_FROM", smtp_user or "alerts@leads.internal")
+
+                msg = MIMEMultipart()
+                msg["Subject"] = "🚨 [AU Leads Alert] Serper API Credits Exhausted"
+                msg["From"] = sender
+                msg["To"] = email_to
+
+                body = (
+                    "Hello,\n\n"
+                    "All configured Serper API keys on your VPS have exhausted their free search credits.\n\n"
+                    f"Query: {query}\n"
+                    f"Timestamp: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n\n"
+                    "ACTION REQUIRED:\n"
+                    "1. Get a new free key from https://serper.dev\n"
+                    "2. Update SERPER_API_KEY in your VPS .env file: nano .env\n"
+                    "3. Save the file. The harvester will automatically detect the new key and resume immediately.\n\n"
+                    "- Australian Lead Generation Pipeline"
+                )
+                msg.attach(MIMEText(body, "plain"))
+
+                with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
+                    server.starttls()
+                    if smtp_user and smtp_pass:
+                        server.login(smtp_user, smtp_pass)
+                    server.send_message(msg)
+                logger.info(f"Sent credit exhaustion email notification to {email_to}.")
+            except Exception as ee:
+                logger.warning(f"Failed to send alert email: {ee}")
+
+    def notify_credits_restored(self):
+        if not self.alert_active:
+            return
+        self.alert_active = False
+        logger.info("""
+================================================================================
+  [RESUMED] New Serper API key detected with active credits!
+  Resuming lead harvesting operations.
+================================================================================
+""")
+        try:
+            self.execute_sql("""
+                INSERT INTO worker_heartbeats (worker_name, worker_id, status, last_heartbeat, details)
+                VALUES ('serper_harvester', 'harvester-live', 'running', CURRENT_TIMESTAMP, '{"status": "active", "message": "Key replaced, harvester running"}'::jsonb)
+                ON CONFLICT (worker_name) DO UPDATE SET
+                    status = 'running',
+                    last_heartbeat = CURRENT_TIMESTAMP,
+                    details = EXCLUDED.details;
+            """)
+        except Exception:
+            pass
+
+        webhook_url = os.getenv("ALERT_WEBHOOK_URL")
+        if webhook_url:
+            try:
+                msg = "✅ **[AU Leads Resolved]** New Serper API key detected! Harvesting has resumed automatically."
+                httpx.post(webhook_url, json={"content": msg, "text": msg}, timeout=8)
+            except Exception:
+                pass
+
     def get_api_keys(self) -> List[str]:
         load_dotenv(override=True)
         raw_keys = os.getenv("SERPER_API_KEYS") or os.getenv("SERPER_API_KEY") or ""
@@ -206,6 +339,7 @@ class SerperLeadHarvester:
         keys = self.get_api_keys()
         if not keys:
             logger.warning("No SERPER_API_KEY or SERPER_API_KEYS found in .env.")
+            self.notify_credits_exhausted(f"{trade} in {city} {state}")
             return None
 
         query = f"{trade} in {city} {state}"
@@ -225,6 +359,7 @@ class SerperLeadHarvester:
                 if r.status_code == 200:
                     data = r.json()
                     self._save_completed_query(query)
+                    self.notify_credits_restored()
                     return data.get("places", [])
                 elif r.status_code == 400 and "Not enough credits" in r.text:
                     logger.warning(f"[CREDITS EXHAUSTED] Key #{key_idx+1} ({key[:8]}...) has 0 credits. Rotating to next key...")
@@ -235,11 +370,13 @@ class SerperLeadHarvester:
                 logger.error(f"Serper API Maps request failed for '{query}' on key #{key_idx+1}: {e}")
 
         logger.warning(f"[ALL KEYS EXHAUSTED] All {len(keys)} Serper keys have exhausted their credits.")
+        self.notify_credits_exhausted(query)
         return None
 
     def query_facebook_snippets(self, trade: str, city: str, state: str) -> Optional[List[Dict[str, Any]]]:
         keys = self.get_api_keys()
         if not keys:
+            self.notify_credits_exhausted(f"{trade} in {city} {state}")
             return None
 
         query = f'site:facebook.com "{trade}" "{city}" "{state}"'
@@ -260,6 +397,7 @@ class SerperLeadHarvester:
                 if r.status_code == 200:
                     data = r.json()
                     self._save_completed_query(f"fb:{query}")
+                    self.notify_credits_restored()
                     return data.get("organic", [])
                 elif r.status_code == 400 and "Not enough credits" in r.text:
                     continue
@@ -268,6 +406,7 @@ class SerperLeadHarvester:
             except Exception as e:
                 logger.error(f"Serper API search failed for '{query}': {e}")
 
+        self.notify_credits_exhausted(query)
         return None
 
     def harvest_facebook_snippet(self, item: Dict[str, Any], trade: str, default_city: str, default_state: str):
