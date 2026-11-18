@@ -846,7 +846,7 @@ class SerperLeadHarvester:
                     time.sleep(1.0)  # Serper API rate spacing
 
                     # Also harvest Facebook snippets for trades & sole traders in this hub
-                    fb_tag = f'fb:site:facebook.com "{trade}" "{city}" "{state}"'
+                    fb_tag = f'fb:facebook "{trade}" "{city}" "{state}"'
                     if fb_tag not in self.completed_queries:
                         logger.info(f"Fetching Facebook Snippets: {trade} in {city}, {state}...")
                         fb_items = self.query_facebook_snippets(trade=trade, city=city, state=state)
