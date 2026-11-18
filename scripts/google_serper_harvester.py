@@ -403,7 +403,7 @@ class SerperLeadHarvester:
             self.notify_credits_exhausted(f"{trade} in {city} {state}")
             return None
 
-        query = f'site:facebook.com "{trade}" "{city}" "{state}"'
+        query = f'facebook "{trade}" "{city}" "{state}"'
         payload = json.dumps({
             "q": query,
             "gl": "au",
@@ -411,6 +411,7 @@ class SerperLeadHarvester:
             "num": 15
         })
 
+        all_keys_exhausted = True
         for key_idx, key in enumerate(keys):
             headers = {
                 "X-API-KEY": key,
@@ -423,14 +424,21 @@ class SerperLeadHarvester:
                     self._save_completed_query(f"fb:{query}")
                     self.notify_credits_restored()
                     return data.get("organic", [])
-                elif r.status_code == 400 and "Not enough credits" in r.text:
+                elif r.status_code == 400 and "not allowed for free accounts" in r.text.lower():
+                    # Serper free tier disallows certain search patterns (e.g. site:)
+                    logger.info("Serper free tier disallowed search pattern for Facebook snippets. Skipping without alerting.")
+                    return []
+                elif r.status_code == 400 and "not enough credits" in r.text.lower():
                     continue
                 else:
+                    all_keys_exhausted = False
                     logger.warning(f"Serper API search returned HTTP {r.status_code} on key #{key_idx+1}: {r.text[:200]}")
             except Exception as e:
+                all_keys_exhausted = False
                 logger.error(f"Serper API search failed for '{query}': {e}")
 
-        self.notify_credits_exhausted(query)
+        if all_keys_exhausted:
+            self.notify_credits_exhausted(query)
         return None
 
     def harvest_facebook_snippet(self, item: Dict[str, Any], trade: str, default_city: str, default_state: str):
