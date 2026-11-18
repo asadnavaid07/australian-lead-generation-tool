@@ -20,6 +20,7 @@ logging.basicConfig(
 logger = logging.getLogger("Supervisor")
 
 MANAGED_WORKERS = {
+    "serper_harvester": [sys.executable, "scripts/google_serper_harvester.py"],
     "enrichment_worker": [sys.executable, "scripts/enrichment_worker.py"],
     "system_heartbeat": [sys.executable, "scripts/system_heartbeat.py"],
 }
