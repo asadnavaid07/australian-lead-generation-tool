@@ -242,46 +242,7 @@ class SerperLeadHarvester:
         if not should_send_external:
             return
 
-        # 2. Webhook Notification (Discord / Slack / Telegram) if configured in .env
-        webhook_url = os.getenv("ALERT_WEBHOOK_URL")
-        if webhook_url:
-            try:
-                alert_text = (
-                    f"🚨 **[AU Leads Alert] Serper API Credits Exhausted!**\n"
-                    f"All configured Serper keys have 0 credits remaining.\n"
-                    f"**Action Required:** Update `SERPER_API_KEY` in `.env` on your VPS.\n"
-                    f"The harvester is standing by and will automatically resume once updated."
-                )
-                payload = {"content": alert_text, "text": alert_text}
-                httpx.post(webhook_url, json=payload, timeout=8)
-                logger.info("Sent credit exhaustion alert to webhook.")
-            except Exception as we:
-                logger.warning(f"Failed to send webhook alert: {we}")
-
-        # 4. WhatsApp Notification (CallMeBot or Twilio) if configured in .env
-        wa_phone = os.getenv("WHATSAPP_PHONE")
-        wa_apikey = os.getenv("WHATSAPP_APIKEY")
-        if wa_phone and wa_apikey:
-            try:
-                wa_msg = (
-                    "🚨 *[AU Leads Alert]*\n"
-                    "All Serper API keys have exhausted their free search credits!\n\n"
-                    f"• *Query:* {query}\n"
-                    "• *Action Required:* Update SERPER_API_KEY in .env on your VPS.\n\n"
-                    "The harvester is paused and will auto-resume once you save the new key."
-                )
-                clean_phone = wa_phone.replace("+", "").replace(" ", "").strip()
-                r = httpx.get(
-                    "https://api.callmebot.com/whatsapp.php",
-                    params={"phone": clean_phone, "text": wa_msg, "apikey": wa_apikey},
-                    timeout=10,
-                )
-                if r.status_code == 200:
-                    logger.info(f"Sent credit exhaustion alert to WhatsApp ({wa_phone}).")
-                else:
-                    logger.warning(f"CallMeBot WhatsApp returned HTTP {r.status_code}: {r.text[:150]}")
-            except Exception as we:
-                logger.warning(f"Failed to send WhatsApp alert: {we}")
+        # Email Notification via SMTP if configured in .env
         email_to = os.getenv("ALERT_EMAIL_TO")
         smtp_host = os.getenv("SMTP_HOST")
         if email_to and smtp_host:
@@ -308,16 +269,22 @@ class SerperLeadHarvester:
                     "ACTION REQUIRED:\n"
                     "1. Get a new free key from https://serper.dev\n"
                     "2. Update SERPER_API_KEY in your VPS .env file: nano .env\n"
-                    "3. Save the file. The harvester will automatically detect the new key and resume immediately.\n\n"
+                    "3. Save the file. The harvester is standing by and will automatically detect the new key and resume.\n\n"
                     "- Australian Lead Generation Pipeline"
                 )
                 msg.attach(MIMEText(body, "plain"))
 
-                with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
-                    server.starttls()
-                    if smtp_user and smtp_pass:
-                        server.login(smtp_user, smtp_pass)
-                    server.send_message(msg)
+                if smtp_port == 465:
+                    with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=12) as server:
+                        if smtp_user and smtp_pass:
+                            server.login(smtp_user, smtp_pass)
+                        server.send_message(msg)
+                else:
+                    with smtplib.SMTP(smtp_host, smtp_port, timeout=12) as server:
+                        server.starttls()
+                        if smtp_user and smtp_pass:
+                            server.login(smtp_user, smtp_pass)
+                        server.send_message(msg)
                 logger.info(f"Sent credit exhaustion email notification to {email_to}.")
             except Exception as ee:
                 logger.warning(f"Failed to send alert email: {ee}")
@@ -344,27 +311,47 @@ class SerperLeadHarvester:
         except Exception:
             pass
 
-        webhook_url = os.getenv("ALERT_WEBHOOK_URL")
-        if webhook_url:
+        email_to = os.getenv("ALERT_EMAIL_TO")
+        smtp_host = os.getenv("SMTP_HOST")
+        if email_to and smtp_host:
             try:
-                msg = "✅ **[AU Leads Resolved]** New Serper API key detected! Harvesting has resumed automatically."
-                httpx.post(webhook_url, json={"content": msg, "text": msg}, timeout=8)
-            except Exception:
-                pass
+                import smtplib
+                from email.mime.text import MIMEText
+                from email.mime.multipart import MIMEMultipart
 
-        wa_phone = os.getenv("WHATSAPP_PHONE")
-        wa_apikey = os.getenv("WHATSAPP_APIKEY")
-        if wa_phone and wa_apikey:
-            try:
-                wa_msg = "✅ *[AU Leads Resolved]* New Serper API key detected! Harvesting has resumed automatically."
-                clean_phone = wa_phone.replace("+", "").replace(" ", "").strip()
-                httpx.get(
-                    "https://api.callmebot.com/whatsapp.php",
-                    params={"phone": clean_phone, "text": wa_msg, "apikey": wa_apikey},
-                    timeout=10,
+                smtp_port = int(os.getenv("SMTP_PORT", 587))
+                smtp_user = os.getenv("SMTP_USER", "")
+                smtp_pass = os.getenv("SMTP_PASSWORD", "")
+                sender = os.getenv("ALERT_EMAIL_FROM", smtp_user or "alerts@leads.internal")
+
+                msg = MIMEMultipart()
+                msg["Subject"] = "✅ [AU Leads Resolved] Serper API Key Updated & Harvester Resumed"
+                msg["From"] = sender
+                msg["To"] = email_to
+
+                body = (
+                    "Hello,\n\n"
+                    "A new active Serper API key has been detected in .env!\n\n"
+                    f"Timestamp: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}\n"
+                    "The harvester has resumed lead harvesting automatically.\n\n"
+                    "- Australian Lead Generation Pipeline"
                 )
-            except Exception:
-                pass
+                msg.attach(MIMEText(body, "plain"))
+
+                if smtp_port == 465:
+                    with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=12) as server:
+                        if smtp_user and smtp_pass:
+                            server.login(smtp_user, smtp_pass)
+                        server.send_message(msg)
+                else:
+                    with smtplib.SMTP(smtp_host, smtp_port, timeout=12) as server:
+                        server.starttls()
+                        if smtp_user and smtp_pass:
+                            server.login(smtp_user, smtp_pass)
+                        server.send_message(msg)
+                logger.info("Sent resolution email notification.")
+            except Exception as ee:
+                logger.debug(f"Failed to send resolution email: {ee}")
 
     def get_api_keys(self) -> List[str]:
         load_dotenv(override=True)
