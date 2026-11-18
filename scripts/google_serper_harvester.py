@@ -258,7 +258,30 @@ class SerperLeadHarvester:
             except Exception as we:
                 logger.warning(f"Failed to send webhook alert: {we}")
 
-        # 3. Email Notification via SMTP if configured in .env
+        # 4. WhatsApp Notification (CallMeBot or Twilio) if configured in .env
+        wa_phone = os.getenv("WHATSAPP_PHONE")
+        wa_apikey = os.getenv("WHATSAPP_APIKEY")
+        if wa_phone and wa_apikey:
+            try:
+                wa_msg = (
+                    "🚨 *[AU Leads Alert]*\n"
+                    "All Serper API keys have exhausted their free search credits!\n\n"
+                    f"• *Query:* {query}\n"
+                    "• *Action Required:* Update SERPER_API_KEY in .env on your VPS.\n\n"
+                    "The harvester is paused and will auto-resume once you save the new key."
+                )
+                clean_phone = wa_phone.replace("+", "").replace(" ", "").strip()
+                r = httpx.get(
+                    "https://api.callmebot.com/whatsapp.php",
+                    params={"phone": clean_phone, "text": wa_msg, "apikey": wa_apikey},
+                    timeout=10,
+                )
+                if r.status_code == 200:
+                    logger.info(f"Sent credit exhaustion alert to WhatsApp ({wa_phone}).")
+                else:
+                    logger.warning(f"CallMeBot WhatsApp returned HTTP {r.status_code}: {r.text[:150]}")
+            except Exception as we:
+                logger.warning(f"Failed to send WhatsApp alert: {we}")
         email_to = os.getenv("ALERT_EMAIL_TO")
         smtp_host = os.getenv("SMTP_HOST")
         if email_to and smtp_host:
@@ -326,6 +349,20 @@ class SerperLeadHarvester:
             try:
                 msg = "✅ **[AU Leads Resolved]** New Serper API key detected! Harvesting has resumed automatically."
                 httpx.post(webhook_url, json={"content": msg, "text": msg}, timeout=8)
+            except Exception:
+                pass
+
+        wa_phone = os.getenv("WHATSAPP_PHONE")
+        wa_apikey = os.getenv("WHATSAPP_APIKEY")
+        if wa_phone and wa_apikey:
+            try:
+                wa_msg = "✅ *[AU Leads Resolved]* New Serper API key detected! Harvesting has resumed automatically."
+                clean_phone = wa_phone.replace("+", "").replace(" ", "").strip()
+                httpx.get(
+                    "https://api.callmebot.com/whatsapp.php",
+                    params={"phone": clean_phone, "text": wa_msg, "apikey": wa_apikey},
+                    timeout=10,
+                )
             except Exception:
                 pass
 
