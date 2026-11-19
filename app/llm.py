@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+import threading
 import logging
 from abc import ABC, abstractmethod
 from typing import Optional, Type, TypeVar
@@ -13,6 +14,25 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
+
+# ---------------------------------------------------------------------------
+# Global Gemini rate limiter: free tier = 15 RPM → 1 call per 4 seconds min
+# Shared across all GeminiProvider instances in the same process.
+# ---------------------------------------------------------------------------
+_gemini_lock = threading.Lock()
+_gemini_last_call_ts: float = 0.0
+_GEMINI_MIN_INTERVAL = 4.5  # seconds between calls (13 RPM to stay safe under 15 RPM limit)
+
+
+def _gemini_rate_wait():
+    """Block until it is safe to make the next Gemini API call."""
+    global _gemini_last_call_ts
+    with _gemini_lock:
+        now = time.monotonic()
+        wait = _GEMINI_MIN_INTERVAL - (now - _gemini_last_call_ts)
+        if wait > 0:
+            time.sleep(wait)
+        _gemini_last_call_ts = time.monotonic()
 
 
 class LLMProvider(ABC):
@@ -63,6 +83,7 @@ class GeminiProvider(LLMProvider):
             last_err = None
             for mod in models_to_try:
                 try:
+                    _gemini_rate_wait()  # Enforce free-tier 15 RPM limit before every call
                     response = self.client.models.generate_content(
                         model=mod,
                         contents=f"{system_instruction}\n\nTask:\n{prompt}",
