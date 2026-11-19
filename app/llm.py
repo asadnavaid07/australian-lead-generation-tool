@@ -48,6 +48,7 @@ class GeminiProvider(LLMProvider):
         self.model = model
         self.client = None
         self._warned = False
+        self.quota_exhausted_until = 0.0
 
         if self.api_key:
             try:
@@ -66,6 +67,11 @@ class GeminiProvider(LLMProvider):
                 self._warned = True
             return None
 
+        # If daily quota was exceeded, skip network calls until cooldown expires
+        now = time.time()
+        if now < self.quota_exhausted_until:
+            return None
+
         try:
             # Request strict JSON from Gemini
             system_instruction = (
@@ -74,16 +80,15 @@ class GeminiProvider(LLMProvider):
                 f"If information is missing, use null. Never guess or hallucinate."
             )
             
-            # Try candidate flash models in order: fastest/cheapest first, with valid SDK names
-            candidate_models = [self.model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash", "gemini-flash-latest"]
-            # Deduplicate while preserving order
-            models_to_try = list(dict.fromkeys(candidate_models))
+            # Candidate models supported by Gemini
+            models_to_try = [self.model, "gemini-3.5-flash"]
+            models_to_try = list(dict.fromkeys(models_to_try))
 
             response = None
             last_err = None
             for mod in models_to_try:
                 try:
-                    _gemini_rate_wait()  # Enforce free-tier 15 RPM limit before every call
+                    _gemini_rate_wait()
                     response = self.client.models.generate_content(
                         model=mod,
                         contents=f"{system_instruction}\n\nTask:\n{prompt}",
@@ -92,14 +97,18 @@ class GeminiProvider(LLMProvider):
                         break
                 except Exception as me:
                     err_str = str(me)
-                    # On 429 rate limit: wait 20s and retry same model once before moving on
-                    if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
-                        logger.debug(f"Rate limited on {mod}, waiting 20s before next model...")
-                        time.sleep(20)
-                    # On 404 not found: skip immediately, model doesn't exist
-                    elif "404" in err_str or "NOT_FOUND" in err_str:
-                        last_err = me
-                        continue
+                    # Check for Google Free Tier DAILY quota exhaustion (500 requests/day)
+                    if "per day limit exceeded" in err_str.lower() or "quotafailure" in err_str.lower():
+                        logger.warning(
+                            "[GEMINI DAILY QUOTA EXHAUSTED] Free tier limit (500 req/day) reached. "
+                            "Switching to fast rule-based HTML/JSON-LD/regex founder extraction for 1 hour."
+                        )
+                        self.quota_exhausted_until = time.time() + 3600
+                        return None
+                    elif "429" in err_str or "resource_exhausted" in err_str.lower():
+                        # Short-term rate limit: back off
+                        self.quota_exhausted_until = time.time() + 60
+                        return None
                     last_err = me
                     continue
 

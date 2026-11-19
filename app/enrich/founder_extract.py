@@ -190,7 +190,7 @@ class FounderExtractor:
         # 3. Footer copyright lines
         # Pattern: © 2024 Matt Korn or Copyright 2024 John Smith
         for f_text in footer_texts:
-            m = re.search(r"(?:©|copyright)\s*(?:20\d\d(?:\s*-\s*20\d\d)?)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})", f_text, re.I)
+            m = re.search(r"(?:©|copyright|\(c\))\s*(?:20\d\d(?:\s*-\s*20\d\d)?)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,2})", f_text, re.I)
             if m:
                 cand = m.group(1).strip()
                 if validate_person_name(cand):
