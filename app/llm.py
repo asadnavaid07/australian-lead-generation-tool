@@ -44,89 +44,93 @@ class LLMProvider(ABC):
 
 class GeminiProvider(LLMProvider):
     def __init__(self, api_key: Optional[str] = None, model: str = "gemini-3.5-flash-lite"):
-        self.api_key = api_key or os.getenv("GEMINI_API_KEY", "").strip()
+        # Support single key or comma-separated pool via GEMINI_API_KEY / GEMINI_API_KEYS
+        raw_keys = []
+        if api_key:
+            raw_keys.append(api_key)
+        env_single = os.getenv("GEMINI_API_KEY", "").strip()
+        if env_single:
+            raw_keys.append(env_single)
+        env_pool = os.getenv("GEMINI_API_KEYS", "").strip()
+        if env_pool:
+            raw_keys.extend([k.strip() for k in env_pool.split(",") if k.strip()])
+        
+        # Deduplicate while preserving order
+        self.api_keys = list(dict.fromkeys(raw_keys))
         self.model = model
-        self.client = None
         self._warned = False
-        self.quota_exhausted_until = 0.0
+        # Track exhausted keys and when they can be tried again
+        self.key_exhausted_until: dict = {}
+        self.clients: dict = {}
 
-        if self.api_key:
+        for k in self.api_keys:
             try:
                 from google import genai
-                self.client = genai.Client(api_key=self.api_key)
+                self.clients[k] = genai.Client(api_key=k)
             except Exception as e:
-                logger.warning(f"Could not initialize google.genai client: {e}")
+                logger.warning(f"Could not initialize google.genai client for key {k[:8]}...: {e}")
 
     def is_configured(self) -> bool:
-        return bool(self.api_key and self.client)
+        return bool(self.clients)
 
     def generate_json(self, prompt: str, schema_cls: Type[T]) -> Optional[T]:
         if not self.is_configured():
             if not self._warned:
-                logger.warning("GEMINI_API_KEY not configured. LLM extraction will fallback gracefully.")
+                logger.warning("No valid GEMINI_API_KEY configured. LLM extraction will fallback gracefully.")
                 self._warned = True
             return None
 
-        # If daily quota was exceeded, skip network calls until cooldown expires
+        # Request strict JSON from Gemini
+        system_instruction = (
+            f"You are a strict data extraction system. Return ONLY valid JSON matching this schema:\n"
+            f"{json.dumps(schema_cls.model_json_schema())}\n"
+            f"If information is missing, use null. Never guess or hallucinate."
+        )
+
+        models_to_try = [self.model, "gemini-3.5-flash"]
+        models_to_try = list(dict.fromkeys(models_to_try))
+
         now = time.time()
-        if now < self.quota_exhausted_until:
+        # Find available keys that are not in cooldown
+        available_keys = [k for k in self.api_keys if k in self.clients and now >= self.key_exhausted_until.get(k, 0.0)]
+        if not available_keys:
+            # All keys are currently exhausted / cooling down
             return None
 
-        try:
-            # Request strict JSON from Gemini
-            system_instruction = (
-                f"You are a strict data extraction system. Return ONLY valid JSON matching this schema:\n"
-                f"{json.dumps(schema_cls.model_json_schema())}\n"
-                f"If information is missing, use null. Never guess or hallucinate."
-            )
-            
-            # Candidate models supported by Gemini
-            models_to_try = [self.model, "gemini-3.5-flash"]
-            models_to_try = list(dict.fromkeys(models_to_try))
-
-            response = None
-            last_err = None
+        for key in available_keys:
+            client = self.clients[key]
             for mod in models_to_try:
                 try:
                     _gemini_rate_wait()
-                    response = self.client.models.generate_content(
+                    response = client.models.generate_content(
                         model=mod,
                         contents=f"{system_instruction}\n\nTask:\n{prompt}",
                     )
                     if response and response.text:
-                        break
+                        raw_text = response.text.strip()
+                        clean_json = re.sub(r"^```(?:json)?\s*", "", raw_text, flags=re.I)
+                        clean_json = re.sub(r"\s*```$", "", clean_json)
+                        data = json.loads(clean_json)
+                        return schema_cls.model_validate(data)
                 except Exception as me:
                     err_str = str(me)
-                    # Check for Google Free Tier DAILY quota exhaustion (500 requests/day)
-                    if "per day limit exceeded" in err_str.lower() or "quotafailure" in err_str.lower():
-                        logger.warning(
-                            "[GEMINI DAILY QUOTA EXHAUSTED] Free tier limit (500 req/day) reached. "
-                            "Switching to fast rule-based HTML/JSON-LD/regex founder extraction for 1 hour."
-                        )
-                        self.quota_exhausted_until = time.time() + 3600
-                        return None
+                    # 403 PERMISSION_DENIED: Free tier disabled or billing required for this project
+                    if "403" in err_str or "PERMISSION_DENIED" in err_str:
+                        logger.warning(f"[GEMINI KEY #{self.api_keys.index(key)+1} {key[:8]}...] Permission denied / billing required. Marking disabled.")
+                        self.key_exhausted_until[key] = time.time() + 86400  # 24h
+                        break
+                    # Daily quota exhaustion
+                    elif "per day limit exceeded" in err_str.lower() or "quotafailure" in err_str.lower():
+                        logger.warning(f"[GEMINI KEY #{self.api_keys.index(key)+1} {key[:8]}...] Daily 500 quota exceeded. Rotating to next key...")
+                        self.key_exhausted_until[key] = time.time() + 3600
+                        break
+                    # Short-term 429 rate limit
                     elif "429" in err_str or "resource_exhausted" in err_str.lower():
-                        # Short-term rate limit: back off
-                        self.quota_exhausted_until = time.time() + 60
-                        return None
-                    last_err = me
+                        self.key_exhausted_until[key] = time.time() + 60
+                        break
                     continue
 
-            if not response or not response.text:
-                if last_err:
-                    logger.warning(f"Gemini generation failed on all models: {last_err}")
-                return None
-
-            raw_text = response.text.strip()
-            # Clean markdown codeblocks if returned
-            clean_json = re.sub(r"^```(?:json)?\s*", "", raw_text, flags=re.I)
-            clean_json = re.sub(r"\s*```$", "", clean_json)
-
-            data = json.loads(clean_json)
-            return schema_cls.model_validate(data)
-        except Exception as e:
-            logger.warning(f"Gemini generation error: {e}")
-            return None
+        return None
 
 
 class OllamaProvider(LLMProvider):
