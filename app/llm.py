@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import time
 import logging
 from abc import ABC, abstractmethod
 from typing import Optional, Type, TypeVar
@@ -53,8 +54,8 @@ class GeminiProvider(LLMProvider):
                 f"If information is missing, use null. Never guess or hallucinate."
             )
             
-            # Try candidate flash models
-            candidate_models = [self.model, "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-flash-latest"]
+            # Try candidate flash models in order: fastest/cheapest first, with valid SDK names
+            candidate_models = [self.model, "gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.5-flash", "gemini-flash-latest"]
             # Deduplicate while preserving order
             models_to_try = list(dict.fromkeys(candidate_models))
 
@@ -69,6 +70,15 @@ class GeminiProvider(LLMProvider):
                     if response and response.text:
                         break
                 except Exception as me:
+                    err_str = str(me)
+                    # On 429 rate limit: wait 20s and retry same model once before moving on
+                    if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
+                        logger.debug(f"Rate limited on {mod}, waiting 20s before next model...")
+                        time.sleep(20)
+                    # On 404 not found: skip immediately, model doesn't exist
+                    elif "404" in err_str or "NOT_FOUND" in err_str:
+                        last_err = me
+                        continue
                     last_err = me
                     continue
 
