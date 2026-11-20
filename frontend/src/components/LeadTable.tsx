@@ -74,11 +74,76 @@ export const LeadTable: React.FC<LeadTableProps> = ({
 
   // Filter & View States
   const [searchTerm, setSearchTerm] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedTrade, setSelectedTrade] = useState("all");
   const [selectedTier, setSelectedTier] = useState("all");
   const [onlyFounders, setOnlyFounders] = useState(false);
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
   const [modalLead, setModalLead] = useState<Lead | null>(null);
+
+  // Server-side paginated state
+  const [serverLeads, setServerLeads] = useState<Lead[]>(leads || []);
+  const [serverTotal, setServerTotal] = useState<number>(leads ? leads.length : 0);
+  const [serverPages, setServerPages] = useState<number>(leads ? Math.max(1, Math.ceil(leads.length / 25)) : 1);
+  const [serverTrades, setServerTrades] = useState<string[]>([]);
+  const [isFetching, setIsFetching] = useState<boolean>(false);
+
+  // Pagination State
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+
+  // Debounce search input by 300ms
+  React.useEffect(() => {
+    const handler = setTimeout(() => {
+      setDebouncedSearch(searchTerm);
+    }, 300);
+    return () => clearTimeout(handler);
+  }, [searchTerm]);
+
+  // Reset to page 1 whenever any filter or search changes
+  React.useEffect(() => {
+    setCurrentPage(1);
+  }, [debouncedSearch, selectedTrade, selectedTier, onlyFounders, pageSize]);
+
+  // Fetch paginated leads from /api/leads (connected to `businesses` table)
+  React.useEffect(() => {
+    let isMounted = true;
+    setIsFetching(true);
+
+    const params = new URLSearchParams();
+    params.set("page", String(currentPage));
+    params.set("pageSize", String(pageSize));
+    if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
+    if (selectedTrade !== "all") params.set("trade", selectedTrade);
+    if (selectedTier !== "all") params.set("tier", selectedTier);
+    if (onlyFounders) params.set("onlyFounders", "true");
+
+    fetch(`/api/leads?${params.toString()}`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (!isMounted) return;
+        if (data && Array.isArray(data.leads)) {
+          setServerLeads(data.leads);
+          if (data.pagination) {
+            setServerTotal(data.pagination.totalCount);
+            setServerPages(data.pagination.totalPages);
+          }
+          if (Array.isArray(data.trades) && data.trades.length > 0) {
+            setServerTrades(data.trades);
+          }
+        }
+      })
+      .catch((err) => {
+        console.error("[LeadTable] Failed to fetch server leads:", err);
+      })
+      .finally(() => {
+        if (isMounted) setIsFetching(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [currentPage, pageSize, debouncedSearch, selectedTrade, selectedTier, onlyFounders]);
 
   // Map of notes per lead
   const notesByLead = useMemo(() => {
@@ -98,65 +163,26 @@ export const LeadTable: React.FC<LeadTableProps> = ({
     );
   }, [userActions, currentUser.id]);
 
-  // Unique trades
+  // Combined trades list
   const trades = useMemo(() => {
+    if (serverTrades.length > 0) return serverTrades;
     const unique = new Set<string>();
     leads.forEach((l) => {
       if (l.trade) unique.add(l.trade);
     });
     return Array.from(unique);
-  }, [leads]);
+  }, [leads, serverTrades]);
 
-  // Filtered Leads
-  const displayLeads = useMemo(() => {
-    return leads.filter((lead) => {
-      if (searchTerm.trim()) {
-        const q = searchTerm.toLowerCase();
-        const matchesName = lead.business_name.toLowerCase().includes(q);
-        const matchesSuburb = lead.suburb.toLowerCase().includes(q);
-        const matchesTrade = lead.trade.toLowerCase().includes(q);
-        const matchesFounder = lead.founder_name?.toLowerCase().includes(q);
-        const matchesAbn = lead.abn?.includes(q);
-        if (!matchesName && !matchesSuburb && !matchesTrade && !matchesFounder && !matchesAbn) {
-          return false;
-        }
-      }
-
-      if (selectedTrade !== "all" && lead.trade !== selectedTrade) {
-        return false;
-      }
-
-      if (selectedTier !== "all" && lead.tier !== selectedTier) {
-        return false;
-      }
-
-      if (onlyFounders && !lead.founder_name) {
-        return false;
-      }
-
-      return true;
-    });
-  }, [leads, searchTerm, selectedTrade, selectedTier, onlyFounders]);
-
-  // Pagination State
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-
-  // Reset to page 1 whenever any filter changes
-  React.useEffect(() => {
-    setCurrentPage(1);
-  }, [searchTerm, selectedTrade, selectedTier, onlyFounders, pageSize]);
+  // Active leads to display (paginated from server)
+  const paginatedLeads = serverLeads;
+  const displayLeads = serverLeads;
 
   // Derived pagination metrics
-  const totalCount = displayLeads.length;
-  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const totalCount = serverTotal;
+  const totalPages = Math.max(1, serverPages);
   const safePage = Math.min(Math.max(1, currentPage), totalPages);
   const startIndex = (safePage - 1) * pageSize;
   const endIndex = Math.min(startIndex + pageSize, totalCount);
-
-  const paginatedLeads = useMemo(() => {
-    return displayLeads.slice(startIndex, endIndex);
-  }, [displayLeads, startIndex, endIndex]);
 
   // Generate numbered pagination pills with ellipsis
   const getPageNumbers = () => {
@@ -261,10 +287,9 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                 : "bg-zinc-50 text-zinc-600 hover:bg-zinc-100 border border-zinc-200/60"
             }`}
           >
-            All Trades ({leads.length})
+            All Trades ({totalCount.toLocaleString()})
           </button>
-          {trades.map((trade) => {
-            const count = leads.filter((l) => l.trade === trade).length;
+          {trades.slice(0, 30).map((trade) => {
             const isSelected = selectedTrade === trade;
             return (
               <button
@@ -276,7 +301,7 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                     : "bg-zinc-50 text-zinc-600 hover:bg-zinc-100 border border-zinc-200/60"
                 }`}
               >
-                {trade} ({count})
+                {trade}
               </button>
             );
           })}
@@ -284,23 +309,29 @@ export const LeadTable: React.FC<LeadTableProps> = ({
 
         {/* Results Counter */}
         <div className="pt-2 border-t border-zinc-100 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
-          <div>
-            Showing{" "}
-            <strong className="text-zinc-900 font-semibold">
-              {totalCount === 0 ? "0" : `${startIndex + 1}–${endIndex}`}
-            </strong>{" "}
-            of <strong className="text-zinc-900 font-semibold">{totalCount}</strong> businesses
+          <div className="flex items-center gap-2">
+            <span>
+              Showing{" "}
+              <strong className="text-zinc-900 font-semibold">
+                {totalCount === 0 ? "0" : `${(startIndex + 1).toLocaleString()}–${endIndex.toLocaleString()}`}
+              </strong>{" "}
+              of <strong className="text-zinc-900 font-semibold">{totalCount.toLocaleString()}</strong> businesses
+            </span>
+            {isFetching && (
+              <span className="inline-flex items-center gap-1 text-[11px] text-blue-600 bg-blue-50 px-2 py-0.5 rounded-full font-medium">
+                <span className="w-1.5 h-1.5 rounded-full bg-blue-600 animate-pulse" />
+                Loading...
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-3 text-[11px] text-zinc-400">
             <span>
-              Page <strong className="text-zinc-700 font-medium">{safePage}</strong> of {totalPages}
+              Page <strong className="text-zinc-700 font-medium">{safePage}</strong> of {totalPages.toLocaleString()}
             </span>
             <span>•</span>
-            <span>{displayLeads.filter((l) => l.tier === "Premium").length} Premium</span>
+            <span>{displayLeads.filter((l) => l.tier === "Premium").length} on this page Premium</span>
             <span>•</span>
-            <span>{displayLeads.filter((l) => l.tier === "Standard").length} Standard</span>
-            <span>•</span>
-            <span>{displayLeads.filter((l) => l.tier === "Low").length} Low</span>
+            <span>{displayLeads.filter((l) => l.founder_name).length} with Owner</span>
           </div>
         </div>
       </div>
@@ -671,8 +702,8 @@ export const LeadTable: React.FC<LeadTableProps> = ({
             </select>
             <span className="text-zinc-300">|</span>
             <span className="text-zinc-500">
-              Showing <strong className="text-zinc-900 font-semibold">{startIndex + 1}–{endIndex}</strong> of{" "}
-              <strong className="text-zinc-900 font-semibold">{totalCount}</strong> businesses
+              Showing <strong className="text-zinc-900 font-semibold">{totalCount === 0 ? "0" : `${(startIndex + 1).toLocaleString()}–${endIndex.toLocaleString()}`}</strong> of{" "}
+              <strong className="text-zinc-900 font-semibold">{totalCount.toLocaleString()}</strong> businesses
             </span>
           </div>
 

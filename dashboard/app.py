@@ -1,6 +1,7 @@
 import os
 import sys
 import json
+import math
 import urllib.parse
 from datetime import datetime
 import pandas as pd
@@ -135,7 +136,7 @@ def fetch_latest_owners():
         pg.close()
 
 @st.cache_data(ttl=5)
-def fetch_leads_feed(filter_mode: str = "enriched"):
+def fetch_leads_feed(filter_mode: str = "enriched", page: int = 1, page_size: int = 50):
     pg = get_pg_connection()
     try:
         where_clause = ""
@@ -146,6 +147,11 @@ def fetch_leads_feed(filter_mode: str = "enriched"):
         elif filter_mode == "enriched":
             where_clause = "WHERE (b.lead_stage IN ('enriched', 'verified_owner') OR b.phone_e164 IS NOT NULL OR b.email_published IS NOT NULL)"
 
+        # Get total count
+        count_rows = pg.run(f"SELECT count(*)::int FROM businesses b {where_clause};")
+        total_count = count_rows[0][0] if count_rows else 0
+
+        offset = max(0, (page - 1) * page_size)
         rows = pg.run(f"""
             SELECT 
                 b.id,
@@ -168,14 +174,14 @@ def fetch_leads_feed(filter_mode: str = "enriched"):
             FROM businesses b
             {where_clause}
             ORDER BY b.owner_verified DESC, (b.phone_e164 IS NOT NULL) DESC, (b.email_published IS NOT NULL) DESC, b.id DESC
-            LIMIT 50;
+            LIMIT {page_size} OFFSET {offset};
         """)
         cols = [
             "id", "business_name", "lead_stage", "trust_level", "phone", "has_mobile",
             "email", "owner", "owner_verified", "abn", "trade", "state", "suburb",
             "tier", "score", "all_sources", "website"
         ]
-        return pd.DataFrame([dict(zip(cols, r)) for r in rows])
+        return pd.DataFrame([dict(zip(cols, r)) for r in rows]), total_count
     finally:
         pg.close()
 
@@ -302,7 +308,40 @@ mode_dict = {
     "🌐 All Leads": "all",
 }
 
-df_feed = fetch_leads_feed(filter_mode=mode_dict.get(feed_mode, "enriched"))
+# Pagination Controls
+p_col1, p_col2, p_col3 = st.columns([2, 1, 1])
+with p_col2:
+    feed_page_size = st.selectbox("Page Size:", [25, 50, 100, 250], index=1, key="feed_page_size")
+
+# Pre-fetch count or use state
+if "feed_page" not in st.session_state:
+    st.session_state.feed_page = 1
+
+df_feed, total_feed_count = fetch_leads_feed(
+    filter_mode=mode_dict.get(feed_mode, "enriched"),
+    page=st.session_state.feed_page,
+    page_size=feed_page_size
+)
+
+total_feed_pages = max(1, math.ceil(total_feed_count / feed_page_size))
+if st.session_state.feed_page > total_feed_pages:
+    st.session_state.feed_page = total_feed_pages
+
+with p_col1:
+    start_num = (st.session_state.feed_page - 1) * feed_page_size + 1 if total_feed_count > 0 else 0
+    end_num = min(st.session_state.feed_page * feed_page_size, total_feed_count)
+    st.markdown(f"<div style='padding-top:24px; font-size:0.9rem; color:#475569;'>Showing <b>{start_num:,}–{end_num:,}</b> of <b>{total_feed_count:,}</b> businesses (Page {st.session_state.feed_page} of {total_feed_pages})</div>", unsafe_allow_html=True)
+
+with p_col3:
+    nav_c1, nav_c2 = st.columns(2)
+    with nav_c1:
+        if st.button("◀ Prev", disabled=(st.session_state.feed_page <= 1), use_container_width=True):
+            st.session_state.feed_page = max(1, st.session_state.feed_page - 1)
+            st.rerun()
+    with nav_c2:
+        if st.button("Next ▶", disabled=(st.session_state.feed_page >= total_feed_pages), use_container_width=True):
+            st.session_state.feed_page = min(total_feed_pages, st.session_state.feed_page + 1)
+            st.rerun()
 
 if not df_feed.empty:
     # CSV Export Button with all source provenance

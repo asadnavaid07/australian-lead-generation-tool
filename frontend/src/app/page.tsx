@@ -33,7 +33,7 @@ export default function Home() {
   // Authenticate session via HTTP cookie & load dashboard data
   const loadDashboardData = React.useCallback(() => {
     Promise.allSettled([
-      fetch("/api/leads").then((r) => r.json()),
+      fetch("/api/leads?pageSize=100").then((r) => r.json()),
       fetch("/api/users").then((r) => r.json()),
       fetch("/api/actions").then((r) => r.json()),
       fetch("/api/notes").then((r) => r.json()),
