@@ -71,13 +71,7 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, availableUsers = 
       <div className="sm:mx-auto sm:w-full sm:max-w-md">
         {/* Auth Card */}
         <div className="bg-white py-8 px-6 shadow-sm border border-zinc-200/80 rounded-2xl sm:px-10">
-          {/* Sign In Header (Create Account commented out for tomorrow's deliverable) */}
-          <div className="mb-6 text-center">
-            <h2 className="text-base font-bold text-zinc-900 tracking-tight">Sign In</h2>
-            <p className="text-xs text-zinc-400 mt-0.5">Enter your credentials to access the registry</p>
-          </div>
-
-          {/*
+          {/* Tab Switcher: Sign In & Create Account */}
           <div className="flex rounded-lg bg-zinc-100 p-1 mb-6 border border-zinc-200/60">
             <button
               type="button"
@@ -108,7 +102,6 @@ export const AuthView: React.FC<AuthViewProps> = ({ onSuccess, availableUsers = 
               Create Account
             </button>
           </div>
-          */}
 
           {/* Error Notice */}
           {errorMsg && (

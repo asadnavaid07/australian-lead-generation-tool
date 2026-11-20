@@ -36,43 +36,71 @@ export async function GET(request: Request) {
     const tier = searchParams.get("tier")?.trim() || "all";
     const state = searchParams.get("state")?.trim() || "all";
     const onlyFounders = searchParams.get("onlyFounders") === "true";
+    const phoneType = searchParams.get("phoneType")?.trim() || searchParams.get("phone")?.trim() || "all";
     const idParam = searchParams.get("id");
     const managerIdParam = searchParams.get("managerId")?.trim();
     const assignedParam = searchParams.get("assigned")?.trim();
+    const memberIdParam = searchParams.get("memberId")?.trim();
+    const memberAssignedParam = searchParams.get("memberAssigned")?.trim();
 
     const conditions: string[] = ["1=1"];
     const params: (string | number)[] = [];
     let paramIdx = 1;
 
-    // MEMBER RESTRICTION: Member portal is in progress and under development
+    // 1. STRICT MEMBER ISOLATION:
+    // A Member can ONLY EVER see leads assigned to them by their manager!
     if (sessionUser && sessionUser.role === "member") {
-      return NextResponse.json({
-        source: "neon",
-        leads: [],
-        total: 0,
-        page,
-        pageSize,
-        totalPages: 0,
-        message: "Member portal is currently in progress and under development.",
-      });
+      conditions.push(`assigned_member_id = $${paramIdx++}`);
+      params.push(sessionUser.id);
     }
-
-    // STRICT MANAGER ISOLATION:
-    // If the authenticated user is a Manager, they can ONLY EVER see leads assigned to them by Admin.
-    if (sessionUser && sessionUser.role === "manager") {
+    // 2. STRICT MANAGER ISOLATION:
+    // A Manager can ONLY EVER see leads allocated to them by the Admin!
+    else if (sessionUser && sessionUser.role === "manager") {
       conditions.push(`assigned_manager_id = $${paramIdx++}`);
       params.push(sessionUser.id);
-    } else if (managerIdParam && managerIdParam !== "all") {
-      conditions.push(`assigned_manager_id = $${paramIdx++}`);
-      params.push(managerIdParam);
-    } else if (assignedParam) {
-      if (assignedParam === "unassigned") {
-        conditions.push(`(assigned_manager_id IS NULL OR trim(assigned_manager_id) = '')`);
-      } else if (assignedParam === "assigned") {
-        conditions.push(`(assigned_manager_id IS NOT NULL AND trim(assigned_manager_id) != '')`);
-      } else if (assignedParam !== "all") {
+
+      // Sub-filter for manager delegating to members
+      if (memberAssignedParam === "unassigned") {
+        conditions.push(`(assigned_member_id IS NULL OR trim(assigned_member_id) = '')`);
+      } else if (memberAssignedParam === "assigned") {
+        conditions.push(`(assigned_member_id IS NOT NULL AND trim(assigned_member_id) != '')`);
+      } else if (memberAssignedParam && memberAssignedParam !== "all") {
+        conditions.push(`assigned_member_id = $${paramIdx++}`);
+        params.push(memberAssignedParam);
+      } else if (memberIdParam && memberIdParam !== "all") {
+        conditions.push(`assigned_member_id = $${paramIdx++}`);
+        params.push(memberIdParam);
+      }
+    }
+    // 3. ADMIN ACCESS:
+    // Full visibility with optional filters by manager or member
+    else {
+      if (managerIdParam && managerIdParam !== "all") {
         conditions.push(`assigned_manager_id = $${paramIdx++}`);
-        params.push(assignedParam);
+        params.push(managerIdParam);
+      } else if (assignedParam) {
+        if (assignedParam === "unassigned") {
+          conditions.push(`(assigned_manager_id IS NULL OR trim(assigned_manager_id) = '')`);
+        } else if (assignedParam === "assigned") {
+          conditions.push(`(assigned_manager_id IS NOT NULL AND trim(assigned_manager_id) != '')`);
+        } else if (assignedParam !== "all") {
+          conditions.push(`assigned_manager_id = $${paramIdx++}`);
+          params.push(assignedParam);
+        }
+      }
+
+      if (memberIdParam && memberIdParam !== "all") {
+        conditions.push(`assigned_member_id = $${paramIdx++}`);
+        params.push(memberIdParam);
+      } else if (memberAssignedParam) {
+        if (memberAssignedParam === "unassigned") {
+          conditions.push(`(assigned_member_id IS NULL OR trim(assigned_member_id) = '')`);
+        } else if (memberAssignedParam === "assigned") {
+          conditions.push(`(assigned_member_id IS NOT NULL AND trim(assigned_member_id) != '')`);
+        } else if (memberAssignedParam !== "all") {
+          conditions.push(`assigned_member_id = $${paramIdx++}`);
+          params.push(memberAssignedParam);
+        }
       }
     }
 
@@ -126,6 +154,17 @@ export async function GET(request: Request) {
       if (onlyFounders) {
         conditions.push(`(owner_verified = TRUE OR (owner_name_full IS NOT NULL AND trim(owner_name_full) != ''))`);
       }
+
+      // Phone type filter (e.g. AU Mobile starting with 04 / +614, Landline & other, No phone)
+      if (phoneType && phoneType !== "all") {
+        if (phoneType === "mobile" || phoneType === "au_mobile") {
+          conditions.push(`(phone_e164 ILIKE '+614%' OR phone_e164 ILIKE '04%' OR has_mobile = TRUE)`);
+        } else if (phoneType === "landline" || phoneType === "other") {
+          conditions.push(`(phone_e164 IS NOT NULL AND trim(phone_e164) != '' AND phone_e164 NOT ILIKE '+614%' AND phone_e164 NOT ILIKE '04%' AND (has_mobile = FALSE OR has_mobile IS NULL))`);
+        } else if (phoneType === "no_phone") {
+          conditions.push(`(phone_e164 IS NULL OR trim(phone_e164) = '')`);
+        }
+      }
     }
 
     const whereClause = conditions.join(" AND ");
@@ -145,6 +184,7 @@ export async function GET(request: Request) {
         owner_name_full, owner_display_name, owner_role, owner_source, owner_evidence_quote, owner_evidence_url, owner_verified,
         licence_claimed, licence_status, score, tier, trust_level, source_names,
         assigned_manager_id, assigned_at, assigned_by,
+        assigned_member_id, assigned_member_at,
         created_at, updated_at
       FROM businesses
       WHERE ${whereClause}
@@ -154,17 +194,20 @@ export async function GET(request: Request) {
 
     const rows = await prisma.$queryRawUnsafe<any[]>(rowsSql, ...params, pageSize, offset);
 
-    // 3. Fetch active managers for assignment mapping
-    let dbManagers: { id: string; name: string; email: string; avatar?: string }[] = [];
+    // 3. Fetch users for manager and member mapping
+    let dbUsers: { id: string; name: string; email: string; role: string; avatar?: string; managerId?: string | null }[] = [];
     try {
-      dbManagers = await prisma.user.findMany({
-        where: { role: "manager" },
-        select: { id: true, name: true, email: true, avatar: true },
+      dbUsers = await prisma.user.findMany({
+        select: { id: true, name: true, email: true, role: true, avatar: true, managerId: true },
       });
     } catch {
-      dbManagers = [];
+      dbUsers = [];
     }
-    const managerMap = new Map(dbManagers.map((m) => [m.id, m]));
+    const userMap = new Map(dbUsers.map((u) => [u.id, u]));
+    const dbManagers = dbUsers.filter((u) => u.role === "manager");
+    const myMembers = sessionUser && sessionUser.role === "manager"
+      ? dbUsers.filter((u) => u.role === "member" && u.managerId === sessionUser.id)
+      : dbUsers.filter((u) => u.role === "member");
 
     // 4. Distinct trades list for UI dropdown
     let trades: string[] = [];
@@ -295,6 +338,10 @@ export async function GET(request: Request) {
         postcode: r.postcode || undefined,
         phone: r.phone_e164 || "",
         phone_valid: Boolean(r.has_mobile || r.phone_e164),
+        has_mobile: Boolean(r.has_mobile || (r.phone_e164 && (r.phone_e164.startsWith("+614") || r.phone_e164.startsWith("04")))),
+        phone_type: (r.phone_e164 && (r.phone_e164.startsWith("+614") || r.phone_e164.startsWith("04") || r.has_mobile))
+          ? "AU Mobile"
+          : (r.phone_e164 ? "Landline / Other" : "None"),
         website: r.website || "",
         website_live: Boolean(r.website_live),
         email_published: r.email_published || "",
@@ -307,9 +354,12 @@ export async function GET(request: Request) {
         notes: r.owner_evidence_quote || undefined,
         evidence: attachedEvidence,
         assigned_manager_id: r.assigned_manager_id || null,
-        assigned_manager_name: r.assigned_manager_id ? (managerMap.get(r.assigned_manager_id)?.name || r.assigned_manager_id) : null,
+        assigned_manager_name: r.assigned_manager_id ? (userMap.get(r.assigned_manager_id)?.name || r.assigned_manager_id) : null,
         assigned_at: r.assigned_at ? new Date(r.assigned_at).toISOString() : null,
         assigned_by: r.assigned_by || null,
+        assigned_member_id: r.assigned_member_id || null,
+        assigned_member_name: r.assigned_member_id ? (userMap.get(r.assigned_member_id)?.name || r.assigned_member_id) : null,
+        assigned_member_at: r.assigned_member_at ? new Date(r.assigned_member_at).toISOString() : null,
       };
     });
 
@@ -328,6 +378,7 @@ export async function GET(request: Request) {
       },
       trades,
       managers: dbManagers,
+      members: myMembers,
     });
   } catch (error) {
     console.error("[API /api/leads GET] Error querying businesses table:", error);
@@ -435,7 +486,9 @@ export async function POST(request: Request) {
   }
 }
 
-// Update Lead Assignment (Admin assigns leads to Managers)
+// Update Lead Assignment:
+// - Admin assigns leads to Managers (managerId)
+// - Manager (or Admin) delegates leads to Members (memberId)
 export async function PATCH(request: Request) {
   try {
     if (!process.env.DATABASE_URL) {
@@ -455,6 +508,47 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: "No valid leadIds provided" }, { status: 400 });
     }
 
+    // 1. MEMBER DELEGATION (Manager assigning leads to their members)
+    if (body.memberId !== undefined) {
+      const rawMemberId = body.memberId && body.memberId !== "unassign" ? String(body.memberId).trim() : null;
+
+      if (rawMemberId) {
+        const member = await prisma.user.findUnique({ where: { id: rawMemberId } });
+        if (!member) {
+          return NextResponse.json({ error: `Member '${rawMemberId}' not found` }, { status: 404 });
+        }
+
+        await prisma.$queryRawUnsafe(`
+          UPDATE businesses 
+          SET assigned_member_id = $1, assigned_member_at = CURRENT_TIMESTAMP
+          WHERE id = ANY($2::int[])
+        `, member.id, leadIds);
+
+        return NextResponse.json({
+          success: true,
+          count: leadIds.length,
+          memberId: member.id,
+          memberName: member.name,
+          message: `Successfully delegated ${leadIds.length} lead(s) to ${member.name}`,
+        });
+      } else {
+        // Unassign member from leads
+        await prisma.$queryRawUnsafe(`
+          UPDATE businesses 
+          SET assigned_member_id = NULL, assigned_member_at = NULL
+          WHERE id = ANY($1::int[])
+        `, leadIds);
+
+        return NextResponse.json({
+          success: true,
+          count: leadIds.length,
+          memberId: null,
+          message: `Successfully unassigned ${leadIds.length} lead(s) from member(s)`,
+        });
+      }
+    }
+
+    // 2. MANAGER ALLOCATION (Admin allocating leads to Managers)
     const managerId = body.managerId && body.managerId !== "unassign" ? String(body.managerId).trim() : null;
     const assignedBy = body.assignedBy ? String(body.assignedBy).trim() : "admin";
 
@@ -478,10 +572,11 @@ export async function PATCH(request: Request) {
         message: `Successfully assigned ${leadIds.length} lead(s) to ${mgr.name}`,
       });
     } else {
-      // Unassign / clear assignment
+      // Unassign manager / clear assignment completely (also unassigns any member)
       await prisma.$queryRawUnsafe(`
         UPDATE businesses 
-        SET assigned_manager_id = NULL, assigned_at = NULL, assigned_by = NULL
+        SET assigned_manager_id = NULL, assigned_at = NULL, assigned_by = NULL,
+            assigned_member_id = NULL, assigned_member_at = NULL
         WHERE id = ANY($1::int[])
       `, leadIds);
 

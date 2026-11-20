@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { User, Lead, UserLeadAction, LeadNote } from "../types";
 import {
   Users,
@@ -12,6 +12,8 @@ import {
   MessageSquare,
   MapPin,
   ExternalLink,
+  Phone,
+  CheckCircle2,
 } from "lucide-react";
 import { BusinessDetailModal } from "./BusinessDetailModal";
 import { LeadNotesModal } from "./LeadNotesModal";
@@ -34,12 +36,38 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
   notes,
   onOpenEvidence,
 }) => {
-  // Map of leads by ID
+  // Live leads assigned to this manager from server
+  const [managerLeads, setManagerLeads] = useState<Lead[]>(leads || []);
+  const [isFetchingLeads, setIsFetchingLeads] = useState<boolean>(false);
+
+  useEffect(() => {
+    let isMounted = true;
+    setIsFetchingLeads(true);
+    fetch(`/api/leads?managerId=${currentManager.id}&pageSize=500`)
+      .then((r) => r.json())
+      .then((data) => {
+        if (!isMounted) return;
+        if (data && Array.isArray(data.leads)) {
+          setManagerLeads(data.leads);
+        }
+      })
+      .catch((err) => console.error("Error loading manager leads in ManagerPortalView:", err))
+      .finally(() => {
+        if (isMounted) setIsFetchingLeads(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [currentManager.id]);
+
+  // Combined Map of leads by ID
   const leadsMap = useMemo(() => {
     const map = new Map<number, Lead>();
     leads.forEach((l) => map.set(l.id, l));
+    managerLeads.forEach((l) => map.set(l.id, l));
     return map;
-  }, [leads]);
+  }, [leads, managerLeads]);
 
   // Find reps assigned to this manager
   const assignedReps = useMemo(() => {
@@ -52,13 +80,24 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
     );
   }, [allUsers, currentManager]);
 
+  // Count leads delegated per rep
+  const repAssignedMap = useMemo(() => {
+    const map = new Map<string, number>();
+    managerLeads.forEach((l) => {
+      if (l.assigned_member_id) {
+        map.set(l.assigned_member_id, (map.get(l.assigned_member_id) || 0) + 1);
+      }
+    });
+    return map;
+  }, [managerLeads]);
+
   // State: selected assigned user (default to first rep)
   const [selectedUserId, setSelectedUserId] = useState<string>(
     assignedReps.length > 0 ? assignedReps[0].id : ""
   );
 
-  // Sub-tab inside user detail: "used-leads" vs "notes"
-  const [userViewTab, setUserViewTab] = useState<"used-leads" | "notes">("used-leads");
+  // Sub-tab inside user detail: "assigned-leads" vs "used-leads" vs "notes"
+  const [userViewTab, setUserViewTab] = useState<"assigned-leads" | "used-leads" | "notes">("assigned-leads");
   const [searchRepQuery, setSearchRepQuery] = useState("");
 
   // Pagination for Left Sidebar (3 users max per page)
@@ -98,7 +137,13 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
     return assignedReps.find((r) => r.id === selectedUserId) || assignedReps[0] || null;
   }, [assignedReps, selectedUserId]);
 
-  // Leads marked as used / given to selected user
+  // Leads actually assigned/given to the selected user by this manager
+  const userAssignedLeads = useMemo(() => {
+    if (!selectedUser) return [];
+    return managerLeads.filter((l) => l.assigned_member_id === selectedUser.id);
+  }, [managerLeads, selectedUser]);
+
+  // Leads marked as used / claimed by selected user
   const userClaimedActions = useMemo(() => {
     if (!selectedUser) return [];
     return userActions.filter((a) => a.userId === selectedUser.id);
@@ -113,6 +158,10 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
   }, [notes, selectedUser]);
 
   // Total team stats
+  const totalTeamLeadsGiven = useMemo(() => {
+    return managerLeads.filter((l) => Boolean(l.assigned_member_id)).length;
+  }, [managerLeads]);
+
   const totalTeamLeadsUsed = useMemo(() => {
     const repIds = new Set(assignedReps.map((r) => r.id));
     return userActions.filter((a) => repIds.has(a.userId)).length;
@@ -149,6 +198,10 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
             <div className="bg-zinc-50 rounded-lg px-4 py-2.5 text-center border border-zinc-200/80 min-w-[95px]">
               <div className="text-lg font-semibold text-zinc-900">{assignedReps.length}</div>
               <div className="text-[10px] text-zinc-500 uppercase font-medium mt-0.5">Assigned Reps</div>
+            </div>
+            <div className="bg-purple-50 rounded-lg px-4 py-2.5 text-center border border-purple-200 min-w-[95px]">
+              <div className="text-lg font-bold text-purple-900">{totalTeamLeadsGiven}</div>
+              <div className="text-[10px] text-purple-700 uppercase font-medium mt-0.5">Leads Given</div>
             </div>
             <div className="bg-zinc-50 rounded-lg px-4 py-2.5 text-center border border-zinc-200/80 min-w-[95px]">
               <div className="text-lg font-semibold text-zinc-900">{totalTeamLeadsUsed}</div>
@@ -201,6 +254,7 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
               ) : (
                 paginatedReps.map((rep) => {
                   const isSelected = selectedUser?.id === rep.id;
+                  const repGivenCount = repAssignedMap.get(rep.id) || 0;
                   const repActionsCount = userActions.filter((a) => a.userId === rep.id).length;
                   const repNotesCount = notes.filter((n) => n.userId === rep.id).length;
 
@@ -209,7 +263,7 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
                       key={rep.id}
                       onClick={() => {
                         setSelectedUserId(rep.id);
-                        setUserViewTab("used-leads");
+                        setUserViewTab("assigned-leads");
                       }}
                       className={`w-full text-left p-3 rounded-lg transition-colors border flex items-center justify-between gap-3 ${
                         isSelected
@@ -231,8 +285,10 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
                           <div className="text-[11px] text-zinc-500 truncate">
                             {rep.email}
                           </div>
-                          <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-zinc-400">
-                            <span>{repActionsCount} leads used</span>
+                          <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-zinc-400 flex-wrap">
+                            <span className="font-semibold text-purple-700">{repGivenCount} given</span>
+                            <span>•</span>
+                            <span>{repActionsCount} used</span>
                             <span>•</span>
                             <span>{repNotesCount} notes</span>
                           </div>
@@ -334,9 +390,13 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
 
                   {/* Summary Counts */}
                   <div className="flex items-center gap-2 self-start sm:self-auto">
+                    <div className="bg-purple-50 px-3 py-1.5 rounded-lg border border-purple-200 text-center">
+                      <div className="text-xs font-bold text-purple-900">{userAssignedLeads.length}</div>
+                      <div className="text-[10px] text-purple-700 font-medium">Leads Given</div>
+                    </div>
                     <div className="bg-zinc-50 px-3 py-1.5 rounded-lg border border-zinc-200 text-center">
                       <div className="text-xs font-semibold text-zinc-900">{userClaimedActions.length}</div>
-                      <div className="text-[10px] text-zinc-500">Claimed</div>
+                      <div className="text-[10px] text-zinc-500">Claimed / Used</div>
                     </div>
                     <div className="bg-zinc-50 px-3 py-1.5 rounded-lg border border-zinc-200 text-center">
                       <div className="text-xs font-semibold text-zinc-900">{userAddedNotes.length}</div>
@@ -380,9 +440,21 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
                 )}
               </div>
 
-              {/* Sub-tabs: Leads Marked As Used vs Notes Added */}
+              {/* Sub-tabs: Leads Given / Assigned vs Claimed vs Notes */}
               <div className="space-y-3">
-                <div className="flex items-center gap-1.5 border-b border-zinc-200/80 pb-2">
+                <div className="flex items-center gap-1.5 border-b border-zinc-200/80 pb-2 flex-wrap">
+                  <button
+                    onClick={() => setUserViewTab("assigned-leads")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                      userViewTab === "assigned-leads"
+                        ? "bg-purple-600 text-white shadow-xs"
+                        : "bg-white text-zinc-600 hover:bg-zinc-50 border border-zinc-200/80"
+                    }`}
+                  >
+                    <Briefcase className="w-3.5 h-3.5" />
+                    <span>Leads Given / Assigned ({userAssignedLeads.length})</span>
+                  </button>
+
                   <button
                     onClick={() => setUserViewTab("used-leads")}
                     className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 ${
@@ -391,8 +463,8 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
                         : "bg-white text-zinc-600 hover:bg-zinc-50 border border-zinc-200/80"
                     }`}
                   >
-                    <Briefcase className="w-3.5 h-3.5" />
-                    <span>Leads Given & Marked as Used ({userClaimedActions.length})</span>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Claimed / Marked as Used ({userClaimedActions.length})</span>
                   </button>
 
                   <button
@@ -407,6 +479,106 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
                     <span>Notes Added ({userAddedNotes.length})</span>
                   </button>
                 </div>
+
+                {/* VIEW 0: LEADS GIVEN / ASSIGNED TO THIS MEMBER */}
+                {userViewTab === "assigned-leads" && (
+                  <div className="bg-white rounded-xl border border-zinc-200/80 shadow-xs overflow-hidden">
+                    {userAssignedLeads.length === 0 ? (
+                      <div className="p-10 text-center text-zinc-400">
+                        <Briefcase className="w-6 h-6 mx-auto mb-1 text-zinc-300" />
+                        <p className="font-medium text-zinc-700 text-xs">No leads currently assigned to {selectedUser.name.split(" ")[0]}</p>
+                        <p className="text-[11px] text-zinc-400 mt-0.5">
+                          You can delegate leads from your allocated pool to this representative via the &quot;My Assigned Leads&quot; tab.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="bg-zinc-50 border-b border-zinc-200/80 text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
+                              <th className="py-3 px-4">Business & Location</th>
+                              <th className="py-3 px-4">Trade</th>
+                              <th className="py-3 px-4">Phone / Contact</th>
+                              <th className="py-3 px-4">Tier</th>
+                              <th className="py-3 px-4">Date Given</th>
+                              <th className="py-3 px-4">Pipeline Status</th>
+                              <th className="py-3 px-4 text-right">Action</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-zinc-100">
+                            {userAssignedLeads.map((lead) => {
+                              const isClaimed = userClaimedActions.some((a) => a.leadId === lead.id);
+                              const isMobile = lead.phone && (lead.has_mobile || lead.phone.startsWith("+614") || lead.phone.startsWith("04"));
+                              return (
+                                <tr key={lead.id} className="hover:bg-zinc-50/70 transition-colors">
+                                  <td className="py-3 px-4">
+                                    <div className="font-semibold text-zinc-900 truncate max-w-[200px]">
+                                      {lead.business_name}
+                                    </div>
+                                    <div className="text-[11px] text-zinc-400 mt-0.5">
+                                      {lead.suburb}, {lead.state || "NSW"}
+                                    </div>
+                                  </td>
+                                  <td className="py-3 px-4 text-zinc-700 capitalize">
+                                    {lead.trade}
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    <div className="flex items-center gap-1.5 font-mono text-[11px] text-zinc-800">
+                                      <Phone className="w-3 h-3 text-zinc-400 shrink-0" />
+                                      <span>{lead.phone || "—"}</span>
+                                      {isMobile && (
+                                        <span className="px-1.5 py-0.2 rounded text-[9px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                          Mobile
+                                        </span>
+                                      )}
+                                    </div>
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    <span
+                                      className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                        lead.tier === "Premium"
+                                          ? "bg-purple-100 text-purple-800 border border-purple-200"
+                                          : "bg-zinc-100 text-zinc-700 border border-zinc-200"
+                                      }`}
+                                    >
+                                      {lead.tier}
+                                    </span>
+                                  </td>
+                                  <td className="py-3 px-4 text-zinc-500 font-mono text-[11px]">
+                                    {lead.assigned_member_at
+                                      ? new Date(lead.assigned_member_at).toISOString().substring(0, 10)
+                                      : "Active"}
+                                  </td>
+                                  <td className="py-3 px-4">
+                                    {isClaimed ? (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                        <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                        <span>Claimed</span>
+                                      </span>
+                                    ) : (
+                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                                        <Clock className="w-3 h-3 text-amber-600" />
+                                        <span>Pending Outreach</span>
+                                      </span>
+                                    )}
+                                  </td>
+                                  <td className="py-3 px-4 text-right">
+                                    <button
+                                      onClick={() => setModalLead(lead)}
+                                      className="text-xs font-semibold text-purple-700 hover:text-purple-900 underline underline-offset-4"
+                                    >
+                                      View
+                                    </button>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* VIEW 1: LEADS MARKED AS USED */}
                 {userViewTab === "used-leads" && (

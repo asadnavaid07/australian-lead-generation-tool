@@ -1,22 +1,58 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { MOCK_USERS } from "@/data/mockData";
 import { User, UserRole } from "@/types";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     if (!process.env.DATABASE_URL) {
       return NextResponse.json({ source: "mock", users: MOCK_USERS });
     }
 
+    // Check session user
+    const cookieStore = cookies();
+    const sessionUserId = cookieStore.get("ausleads_session")?.value;
+    let sessionUser: { id: string; role: string; name: string } | null = null;
+    if (sessionUserId) {
+      try {
+        const u = await prisma.user.findUnique({
+          where: { id: sessionUserId },
+          select: { id: true, role: true, name: true },
+        });
+        if (u) sessionUser = u;
+      } catch (e) {
+        console.error("Session user check error:", e);
+      }
+    }
+
+    // If caller is Manager, STRICT ISOLATION: only return members assigned to this specific manager!
+    const whereClause: any = {};
+    if (sessionUser && sessionUser.role === "manager") {
+      whereClause.role = "member";
+      whereClause.managerId = sessionUser.id;
+    }
+
     const dbUsers = await prisma.user.findMany({
+      where: whereClause,
       orderBy: { id: "asc" },
     });
 
     if (dbUsers.length === 0) {
-      return NextResponse.json({ source: "mock", users: MOCK_USERS });
+      return NextResponse.json({ source: "neon", users: [] });
+    }
+
+    // Build manager name lookup map
+    const managerIds = dbUsers.map((u) => u.managerId).filter(Boolean) as string[];
+    let managerMap = new Map<string, string>();
+    if (managerIds.length > 0) {
+      const managers = await prisma.user.findMany({
+        where: { id: { in: managerIds } },
+        select: { id: true, name: true },
+      });
+      managers.forEach((m) => managerMap.set(m.id, m.name));
     }
 
     const formattedUsers: User[] = dbUsers.map((u) => ({
@@ -25,9 +61,10 @@ export async function GET() {
       email: u.email,
       role: u.role as UserRole,
       avatar: u.avatar,
-      status: u.status as "active" | "suspended",
+      status: u.status as "active" | "pending" | "suspended",
       teamName: u.teamName || undefined,
       managerId: u.managerId || undefined,
+      managerName: u.managerId ? (managerMap.get(u.managerId) || u.managerId) : undefined,
       quota: {
         low: { used: u.quotaLowUsed, total: u.quotaLowTotal },
         standard: { used: u.quotaStdUsed, total: u.quotaStdTotal },
@@ -69,10 +106,10 @@ export async function POST(request: Request) {
   }
 }
 
-// Toggle user status or update user role
+// Toggle user status, update role, or assign manager
 export async function PATCH(request: Request) {
   try {
-    const { userId, status, role } = await request.json();
+    const { userId, status, role, managerId } = await request.json();
 
     if (!process.env.DATABASE_URL) {
       return NextResponse.json({ success: true });
@@ -83,6 +120,7 @@ export async function PATCH(request: Request) {
       data: {
         ...(status && { status }),
         ...(role && { role }),
+        ...(managerId !== undefined && { managerId: managerId === "unassigned" || !managerId ? null : managerId }),
       },
     });
 

@@ -9,6 +9,7 @@ import {
   Shield,
   User as UserIcon,
   Briefcase,
+  Network,
 } from "lucide-react";
 
 interface HeaderProps {
@@ -53,7 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
 
             {/* Navigation Tabs - Role-Specific */}
             <nav className="hidden md:flex items-center gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200/60">
-              {/* Admin: Lead Directory (User Management commented out for tomorrow's deliverable) */}
+              {/* Admin: Lead Directory & Track Managers */}
               {isAdmin && (
                 <>
                   <button
@@ -67,7 +68,18 @@ export const Header: React.FC<HeaderProps> = ({
                     Lead Directory
                   </button>
 
-                  {/*
+                  <button
+                    onClick={() => onSelectTab("track-managers")}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                      activeTab === "track-managers"
+                        ? "bg-white text-zinc-900 shadow-sm"
+                        : "text-zinc-600 hover:text-zinc-900"
+                    }`}
+                  >
+                    <Network className="w-3.5 h-3.5 text-zinc-500" />
+                    <span>Track Managers</span>
+                  </button>
+
                   <button
                     onClick={() => onSelectTab("admin-users")}
                     className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
@@ -79,7 +91,6 @@ export const Header: React.FC<HeaderProps> = ({
                     <Users className="w-3.5 h-3.5 text-zinc-500" />
                     <span>User Management</span>
                   </button>
-                  */}
                 </>
               )}
 
@@ -110,6 +121,21 @@ export const Header: React.FC<HeaderProps> = ({
                     <span>Assigned Team Members</span>
                   </button>
                 </>
+              )}
+
+              {/* Member: My Assigned Leads */}
+              {!isAdmin && !isManager && (
+                <button
+                  onClick={() => onSelectTab("leads")}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                    activeTab === "leads"
+                      ? "bg-white text-zinc-900 shadow-sm"
+                      : "text-zinc-600 hover:text-zinc-900"
+                  }`}
+                >
+                  <Briefcase className="w-3.5 h-3.5 text-zinc-500" />
+                  <span>My Assigned Leads</span>
+                </button>
               )}
             </nav>
           </div>

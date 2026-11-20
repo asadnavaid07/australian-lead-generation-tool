@@ -8,6 +8,7 @@ import { UserQuotaCard } from "../components/UserQuotaCard";
 import { LeadTable } from "../components/LeadTable";
 import { MyLeadsView } from "../components/MyLeadsView";
 import { AdminUsersView } from "../components/AdminUsersView";
+import { AdminManagerTrackingView } from "../components/AdminManagerTrackingView";
 import { ManagerPortalView } from "../components/ManagerPortalView";
 import { AdminAuditView } from "../components/AdminAuditView";
 import { AdminScraperView } from "../components/AdminScraperView";
@@ -503,35 +504,17 @@ export default function Home() {
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-1 w-full">
-        {/* Member View: Placeholder Screen as requested */}
-        {currentUser.role === "member" && (
-          <div className="bg-white rounded-2xl border border-zinc-200/80 p-12 text-center max-w-xl mx-auto shadow-xs my-8 space-y-4">
-            <div className="w-16 h-16 rounded-2xl bg-zinc-100 text-zinc-600 flex items-center justify-center mx-auto border border-zinc-200/80 shadow-2xs">
-              <Construction className="w-8 h-8 text-zinc-700" />
-            </div>
-            <div className="space-y-1.5">
-              <h2 className="text-lg font-bold text-zinc-900 tracking-tight">
-                Members Portal In Progress
-              </h2>
-              <p className="text-xs text-zinc-500 leading-relaxed max-w-md mx-auto">
-                Members portal and its functionality is currently in progress and under development.
-              </p>
-            </div>
-            <div className="pt-2">
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-lg text-[11px] font-medium text-zinc-600">
-                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                <span>Account Approved • Role: Standard Member</span>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Tier Quota Allowance Ribbon (Only shown if FEATURE_FLAGS.ENABLE_QUOTA_LIMITS is true) */}
         {FEATURE_FLAGS.ENABLE_QUOTA_LIMITS && currentUser.role === "admin" && (
           <UserQuotaCard
             user={currentUser}
             onResetQuota={() => handleResetQuota(currentUser.id)}
           />
+        )}
+
+        {/* Admin: Track Managers & Team Hierarchy View */}
+        {activeTab === "track-managers" && currentUser.role === "admin" && (
+          <AdminManagerTrackingView />
         )}
 
         {/* Manager Portal: Assigned Team Members & Detail */}
@@ -546,8 +529,8 @@ export default function Home() {
           />
         )}
 
-        {/* Lead Directory (Only for Admins & Managers) */}
-        {activeTab === "leads" && currentUser.role !== "member" && (
+        {/* Lead Directory (Available for Admins, Managers, and Members) */}
+        {activeTab === "leads" && (
           <LeadTable
             leads={leads}
             currentUser={currentUser}

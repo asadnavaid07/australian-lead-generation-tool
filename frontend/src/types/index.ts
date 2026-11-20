@@ -13,6 +13,7 @@ export interface User {
   status: "active" | "pending" | "suspended";
   teamName?: string;
   managerId?: string; // If member, who manages them
+  managerName?: string;
   managedUserIds?: string[]; // If manager, which reps they manage
   quota: {
     low: { used: number; total: number };
@@ -44,6 +45,8 @@ export interface Lead {
   address?: string;
   phone: string;
   phone_valid: boolean;
+  has_mobile?: boolean;
+  phone_type?: string;
   website: string;
   website_live: boolean;
   email_published: string;
@@ -64,6 +67,9 @@ export interface Lead {
   assigned_manager_name?: string | null;
   assigned_at?: string | null;
   assigned_by?: string | null;
+  assigned_member_id?: string | null;
+  assigned_member_name?: string | null;
+  assigned_member_at?: string | null;
 }
 
 export interface UserLeadAction {
