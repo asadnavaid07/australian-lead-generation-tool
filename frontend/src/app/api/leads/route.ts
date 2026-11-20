@@ -44,6 +44,19 @@ export async function GET(request: Request) {
     const params: (string | number)[] = [];
     let paramIdx = 1;
 
+    // MEMBER RESTRICTION: Member portal is in progress and under development
+    if (sessionUser && sessionUser.role === "member") {
+      return NextResponse.json({
+        source: "neon",
+        leads: [],
+        total: 0,
+        page,
+        pageSize,
+        totalPages: 0,
+        message: "Member portal is currently in progress and under development.",
+      });
+    }
+
     // STRICT MANAGER ISOLATION:
     // If the authenticated user is a Manager, they can ONLY EVER see leads assigned to them by Admin.
     if (sessionUser && sessionUser.role === "manager") {

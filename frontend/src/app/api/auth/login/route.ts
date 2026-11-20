@@ -20,14 +20,25 @@ export async function POST(request: Request) {
     if (process.env.DATABASE_URL) {
       const dbUser = await prisma.user.findFirst({
         where: {
-          email: { equals: cleanEmail, mode: "insensitive" },
+          OR: [
+            { email: { equals: cleanEmail, mode: "insensitive" } },
+            { name: { equals: cleanEmail, mode: "insensitive" } },
+            { id: { equals: cleanEmail, mode: "insensitive" } },
+          ],
         },
       });
 
       if (!dbUser) {
         return NextResponse.json(
-          { error: "No account found with this email. Please create an account." },
+          { error: "No account found with this username or email. Please check your credentials or create an account." },
           { status: 401 }
+        );
+      }
+
+      if (dbUser.status === "suspended") {
+        return NextResponse.json(
+          { error: "Your account has been suspended by an administrator." },
+          { status: 403 }
         );
       }
 
@@ -45,7 +56,7 @@ export async function POST(request: Request) {
         email: dbUser.email,
         role: dbUser.role as UserRole,
         avatar: dbUser.avatar,
-        status: dbUser.status as "active" | "suspended",
+        status: dbUser.status as "active" | "pending" | "suspended",
         teamName: dbUser.teamName || undefined,
         managerId: dbUser.managerId || undefined,
         quota: {

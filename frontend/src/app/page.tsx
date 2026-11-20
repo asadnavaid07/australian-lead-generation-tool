@@ -16,7 +16,7 @@ import { LeadDetailDrawer } from "../components/LeadDetailDrawer";
 import { BusinessResearchTab } from "../components/BusinessResearchTab";
 import { LeadTier } from "../types";
 import { FEATURE_FLAGS } from "../config/features";
-import { Loader2 } from "lucide-react";
+import { Loader2, Clock, Construction } from "lucide-react";
 import { AuthView } from "../components/AuthView";
 
 export default function Home() {
@@ -452,6 +452,45 @@ export default function Home() {
     );
   }
 
+  // If user account is pending approval by administrator
+  if (currentUser.status === "pending") {
+    return (
+      <div className="min-h-screen bg-[#f8f9fc] flex flex-col justify-center items-center p-6 text-zinc-900 font-sans">
+        <div className="max-w-md w-full bg-white p-8 rounded-2xl border border-zinc-200/80 shadow-sm text-center space-y-4 animate-in fade-in duration-150">
+          <div className="w-14 h-14 rounded-2xl bg-amber-50 text-amber-600 border border-amber-200 flex items-center justify-center mx-auto shadow-2xs">
+            <Clock className="w-7 h-7" />
+          </div>
+          <h2 className="text-lg font-bold text-zinc-900 tracking-tight">Account Pending Approval</h2>
+          <p className="text-xs text-zinc-500 leading-relaxed">
+            Hello <strong className="text-zinc-800">{currentUser.name}</strong>, your account has been registered as a <strong>Member</strong> and is awaiting administrator review and approval.
+          </p>
+          <div className="p-3.5 bg-zinc-50 rounded-xl border border-zinc-200/70 text-[11px] text-zinc-600 text-left space-y-1.5">
+            <div><span className="font-semibold text-zinc-800">Email:</span> {currentUser.email}</div>
+            <div><span className="font-semibold text-zinc-800">Role:</span> Member (Default)</div>
+            <div><span className="font-semibold text-zinc-800">Status:</span> Under Review by Admin</div>
+          </div>
+          <p className="text-[11px] text-zinc-400">
+            Once an administrator approves your account, you will have access to the workspace.
+          </p>
+          <div className="pt-2 flex gap-2">
+            <button
+              onClick={handleSignOut}
+              className="flex-1 py-2 px-3 text-xs font-semibold text-zinc-600 hover:bg-zinc-100 rounded-lg border border-zinc-200 transition-colors"
+            >
+              Sign Out
+            </button>
+            <button
+              onClick={() => window.location.reload()}
+              className="flex-1 py-2 px-3 text-xs font-semibold text-white bg-zinc-900 hover:bg-zinc-800 rounded-lg transition-colors"
+            >
+              Check Status
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#f8f9fc] text-slate-900 flex flex-col font-sans">
       {/* Top Header */}
@@ -464,8 +503,31 @@ export default function Home() {
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-1 w-full">
+        {/* Member View: Placeholder Screen as requested */}
+        {currentUser.role === "member" && (
+          <div className="bg-white rounded-2xl border border-zinc-200/80 p-12 text-center max-w-xl mx-auto shadow-xs my-8 space-y-4">
+            <div className="w-16 h-16 rounded-2xl bg-zinc-100 text-zinc-600 flex items-center justify-center mx-auto border border-zinc-200/80 shadow-2xs">
+              <Construction className="w-8 h-8 text-zinc-700" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="text-lg font-bold text-zinc-900 tracking-tight">
+                Members Portal In Progress
+              </h2>
+              <p className="text-xs text-zinc-500 leading-relaxed max-w-md mx-auto">
+                Members portal and its functionality is currently in progress and under development.
+              </p>
+            </div>
+            <div className="pt-2">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded-lg text-[11px] font-medium text-zinc-600">
+                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                <span>Account Approved • Role: Standard Member</span>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Tier Quota Allowance Ribbon (Only shown if FEATURE_FLAGS.ENABLE_QUOTA_LIMITS is true) */}
-        {FEATURE_FLAGS.ENABLE_QUOTA_LIMITS && currentUser.role !== "manager" && (
+        {FEATURE_FLAGS.ENABLE_QUOTA_LIMITS && currentUser.role === "admin" && (
           <UserQuotaCard
             user={currentUser}
             onResetQuota={() => handleResetQuota(currentUser.id)}
@@ -484,8 +546,8 @@ export default function Home() {
           />
         )}
 
-        {/* Lead Directory (Admins, Managers & Members) */}
-        {activeTab === "leads" && (
+        {/* Lead Directory (Only for Admins & Managers) */}
+        {activeTab === "leads" && currentUser.role !== "member" && (
           <LeadTable
             leads={leads}
             currentUser={currentUser}
@@ -500,23 +562,10 @@ export default function Home() {
           />
         )}
 
-        {activeTab === "my-leads" && (
-          <MyLeadsView
-            currentUser={currentUser}
-            leads={leads}
-            userActions={userActions}
-            notes={notes}
-            onUpdateStatus={handleUpdateStatus}
-            onSaveNote={handleSaveNote}
-            onDeleteNote={handleDeleteNote}
-          />
-        )}
-
         {activeTab === "admin-users" && currentUser.role === "admin" && (
           <AdminUsersView
             users={users}
-            onToggleStatus={handleToggleUserStatus}
-            onResetQuota={handleResetQuota}
+            onRefreshUsers={loadDashboardData}
           />
         )}
 

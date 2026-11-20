@@ -30,7 +30,7 @@ export async function GET() {
         email: dbUser.email,
         role: dbUser.role as UserRole,
         avatar: dbUser.avatar,
-        status: dbUser.status as "active" | "suspended",
+        status: dbUser.status as "active" | "pending" | "suspended",
         teamName: dbUser.teamName || undefined,
         managerId: dbUser.managerId || undefined,
         quota: {

@@ -42,7 +42,7 @@ export async function POST(request: Request) {
 
       const newId = `usr_${Date.now()}`;
 
-      // Create new user in Neon (strictly role: "member" by default)
+      // Create new user in Neon (strictly role: "member" and status: "pending" by default)
       const dbUser = await prisma.user.create({
         data: {
           id: newId,
@@ -51,7 +51,7 @@ export async function POST(request: Request) {
           passwordHash: password ? String(password) : null,
           role: "member", // Role is strictly member by default
           avatar: avatarUrl,
-          status: "active",
+          status: "pending", // Strictly pending approval by Administrator
           quotaLowUsed: 0,
           quotaLowTotal: 50,
           quotaStdUsed: 0,
@@ -67,7 +67,7 @@ export async function POST(request: Request) {
         email: dbUser.email,
         role: "member",
         avatar: dbUser.avatar,
-        status: "active",
+        status: "pending",
         quota: {
           low: { used: 0, total: 50 },
           standard: { used: 0, total: 10 },

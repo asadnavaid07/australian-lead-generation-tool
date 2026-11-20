@@ -92,3 +92,26 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Failed to update user" }, { status: 500 });
   }
 }
+
+// Delete user endpoint (Admin only)
+export async function DELETE(request: Request) {
+  try {
+    const { userId } = await request.json();
+
+    if (!userId) {
+      return NextResponse.json({ error: "userId is required." }, { status: 400 });
+    }
+
+    if (process.env.DATABASE_URL) {
+      await prisma.user.delete({
+        where: { id: userId },
+      });
+      return NextResponse.json({ success: true, message: "User deleted successfully." });
+    }
+
+    return NextResponse.json({ success: true, message: "Mock user deleted." });
+  } catch (error) {
+    console.error("[API /api/users DELETE] Error:", error);
+    return NextResponse.json({ error: "Failed to delete user." }, { status: 500 });
+  }
+}

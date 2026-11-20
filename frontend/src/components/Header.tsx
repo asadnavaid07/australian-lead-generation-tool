@@ -53,109 +53,61 @@ export const Header: React.FC<HeaderProps> = ({
 
             {/* Navigation Tabs - Role-Specific */}
             <nav className="hidden md:flex items-center gap-1 bg-zinc-100 p-1 rounded-lg border border-zinc-200/60">
-              {/* Member & Admin: Lead Directory */}
-              {!isManager && (
-                <button
-                  onClick={() => onSelectTab("leads")}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                    activeTab === "leads"
-                      ? "bg-white text-zinc-900 shadow-sm"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  Lead Directory
-                </button>
-              )}
-
-              {/* Manager: My Assigned Leads */}
-              {isManager && (
-                <button
-                  onClick={() => onSelectTab("leads")}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
-                    activeTab === "leads"
-                      ? "bg-white text-zinc-900 shadow-sm"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  <Briefcase className="w-3.5 h-3.5 text-zinc-500" />
-                  <span>My Assigned Leads</span>
-                </button>
-              )}
-
-              {/* Member Only: My Claimed Leads */}
-              {!isAdmin && !isManager && (
-                <button
-                  onClick={() => onSelectTab("my-leads")}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                    activeTab === "my-leads"
-                      ? "bg-white text-zinc-900 shadow-sm"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  My Claimed Leads
-                </button>
-              )}
-
-              {/* Manager Only: Assigned Team Members Tab */}
-              {isManager && (
-                <button
-                  onClick={() => onSelectTab("manager-team")}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
-                    activeTab === "manager-team"
-                      ? "bg-white text-zinc-900 shadow-sm"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  <Users className="w-3.5 h-3.5 text-zinc-500" />
-                  <span>Assigned Team Members</span>
-                </button>
-              )}
-
-              {/* Admin Tabs */}
+              {/* Admin: Lead Directory (User Management commented out for tomorrow's deliverable) */}
               {isAdmin && (
                 <>
                   <button
-                    onClick={() => onSelectTab("admin-users")}
+                    onClick={() => onSelectTab("leads")}
                     className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+                      activeTab === "leads"
+                        ? "bg-white text-zinc-900 shadow-sm"
+                        : "text-zinc-600 hover:text-zinc-900"
+                    }`}
+                  >
+                    Lead Directory
+                  </button>
+
+                  {/*
+                  <button
+                    onClick={() => onSelectTab("admin-users")}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
                       activeTab === "admin-users"
                         ? "bg-white text-zinc-900 shadow-sm"
                         : "text-zinc-600 hover:text-zinc-900"
                     }`}
                   >
-                    Team & Quotas
+                    <Users className="w-3.5 h-3.5 text-zinc-500" />
+                    <span>User Management</span>
                   </button>
+                  */}
+                </>
+              )}
 
+              {/* Manager: My Assigned Leads & Team */}
+              {isManager && (
+                <>
                   <button
-                    onClick={() => onSelectTab("admin-audit")}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                      activeTab === "admin-audit"
+                    onClick={() => onSelectTab("leads")}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                      activeTab === "leads"
                         ? "bg-white text-zinc-900 shadow-sm"
                         : "text-zinc-600 hover:text-zinc-900"
                     }`}
                   >
-                    Usage Audit
+                    <Briefcase className="w-3.5 h-3.5 text-zinc-500" />
+                    <span>My Assigned Leads</span>
                   </button>
 
                   <button
-                    onClick={() => onSelectTab("admin-scraper")}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                      activeTab === "admin-scraper"
+                    onClick={() => onSelectTab("manager-team")}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                      activeTab === "manager-team"
                         ? "bg-white text-zinc-900 shadow-sm"
                         : "text-zinc-600 hover:text-zinc-900"
                     }`}
                   >
-                    Scraper Console
-                  </button>
-
-                  <button
-                    onClick={() => onSelectTab("admin-suppression")}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                      activeTab === "admin-suppression"
-                        ? "bg-white text-zinc-900 shadow-sm"
-                        : "text-zinc-600 hover:text-zinc-900"
-                    }`}
-                  >
-                    Suppression
+                    <Users className="w-3.5 h-3.5 text-zinc-500" />
+                    <span>Assigned Team Members</span>
                   </button>
                 </>
               )}

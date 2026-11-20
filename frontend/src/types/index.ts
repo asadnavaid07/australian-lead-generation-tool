@@ -10,7 +10,7 @@ export interface User {
   email: string;
   role: UserRole;
   avatar: string;
-  status: "active" | "suspended";
+  status: "active" | "pending" | "suspended";
   teamName?: string;
   managerId?: string; // If member, who manages them
   managedUserIds?: string[]; // If manager, which reps they manage
