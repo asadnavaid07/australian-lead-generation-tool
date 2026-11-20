@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { prisma } from "@/lib/prisma";
 import { MOCK_LEADS } from "@/data/mockData";
 import { Lead, LeadTier, EvidenceRecord } from "@/types";
@@ -11,6 +12,22 @@ export async function GET(request: Request) {
       return NextResponse.json({ source: "mock", leads: MOCK_LEADS });
     }
 
+    // Check authenticated user role via cookies
+    const cookieStore = cookies();
+    const sessionUserId = cookieStore.get("ausleads_session")?.value;
+    let sessionUser: { id: string; role: string; name: string } | null = null;
+    if (sessionUserId) {
+      try {
+        const u = await prisma.user.findUnique({
+          where: { id: sessionUserId },
+          select: { id: true, role: true, name: true },
+        });
+        if (u) sessionUser = u;
+      } catch (e) {
+        console.error("Session user check error:", e);
+      }
+    }
+
     const { searchParams } = new URL(request.url);
     const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
     const pageSize = Math.min(500, Math.max(1, parseInt(searchParams.get("pageSize") || searchParams.get("limit") || "25", 10)));
@@ -20,10 +37,31 @@ export async function GET(request: Request) {
     const state = searchParams.get("state")?.trim() || "all";
     const onlyFounders = searchParams.get("onlyFounders") === "true";
     const idParam = searchParams.get("id");
+    const managerIdParam = searchParams.get("managerId")?.trim();
+    const assignedParam = searchParams.get("assigned")?.trim();
 
     const conditions: string[] = ["1=1"];
     const params: (string | number)[] = [];
     let paramIdx = 1;
+
+    // STRICT MANAGER ISOLATION:
+    // If the authenticated user is a Manager, they can ONLY EVER see leads assigned to them by Admin.
+    if (sessionUser && sessionUser.role === "manager") {
+      conditions.push(`assigned_manager_id = $${paramIdx++}`);
+      params.push(sessionUser.id);
+    } else if (managerIdParam && managerIdParam !== "all") {
+      conditions.push(`assigned_manager_id = $${paramIdx++}`);
+      params.push(managerIdParam);
+    } else if (assignedParam) {
+      if (assignedParam === "unassigned") {
+        conditions.push(`(assigned_manager_id IS NULL OR trim(assigned_manager_id) = '')`);
+      } else if (assignedParam === "assigned") {
+        conditions.push(`(assigned_manager_id IS NOT NULL AND trim(assigned_manager_id) != '')`);
+      } else if (assignedParam !== "all") {
+        conditions.push(`assigned_manager_id = $${paramIdx++}`);
+        params.push(assignedParam);
+      }
+    }
 
     // Single ID lookup
     if (idParam) {
@@ -93,6 +131,7 @@ export async function GET(request: Request) {
         abn, abn_status, entity_type,
         owner_name_full, owner_display_name, owner_role, owner_source, owner_evidence_quote, owner_evidence_url, owner_verified,
         licence_claimed, licence_status, score, tier, trust_level, source_names,
+        assigned_manager_id, assigned_at, assigned_by,
         created_at, updated_at
       FROM businesses
       WHERE ${whereClause}
@@ -102,7 +141,19 @@ export async function GET(request: Request) {
 
     const rows = await prisma.$queryRawUnsafe<any[]>(rowsSql, ...params, pageSize, offset);
 
-    // 3. Distinct trades list for UI dropdown
+    // 3. Fetch active managers for assignment mapping
+    let dbManagers: { id: string; name: string; email: string; avatar?: string }[] = [];
+    try {
+      dbManagers = await prisma.user.findMany({
+        where: { role: "manager" },
+        select: { id: true, name: true, email: true, avatar: true },
+      });
+    } catch {
+      dbManagers = [];
+    }
+    const managerMap = new Map(dbManagers.map((m) => [m.id, m]));
+
+    // 4. Distinct trades list for UI dropdown
     let trades: string[] = [];
     try {
       const distinctTrades = await prisma.$queryRawUnsafe<{ trade: string }[]>(`
@@ -115,7 +166,7 @@ export async function GET(request: Request) {
       trades = [];
     }
 
-    // 4. Fetch evidence records for returned businesses
+    // 5. Fetch evidence records for returned businesses
     const businessIds = rows.map((r) => r.id);
     const evidenceMap = new Map<number, EvidenceRecord[]>();
 
@@ -242,6 +293,10 @@ export async function GET(request: Request) {
         licence_status: r.licence_status || undefined,
         notes: r.owner_evidence_quote || undefined,
         evidence: attachedEvidence,
+        assigned_manager_id: r.assigned_manager_id || null,
+        assigned_manager_name: r.assigned_manager_id ? (managerMap.get(r.assigned_manager_id)?.name || r.assigned_manager_id) : null,
+        assigned_at: r.assigned_at ? new Date(r.assigned_at).toISOString() : null,
+        assigned_by: r.assigned_by || null,
       };
     });
 
@@ -259,6 +314,7 @@ export async function GET(request: Request) {
         hasPrevPage: page > 1,
       },
       trades,
+      managers: dbManagers,
     });
   } catch (error) {
     console.error("[API /api/leads GET] Error querying businesses table:", error);
@@ -363,5 +419,68 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error("[API /api/leads POST] Error creating lead in businesses table:", error);
     return NextResponse.json({ error: "Failed to create lead" }, { status: 500 });
+  }
+}
+
+// Update Lead Assignment (Admin assigns leads to Managers)
+export async function PATCH(request: Request) {
+  try {
+    if (!process.env.DATABASE_URL) {
+      return NextResponse.json({ success: true, message: "Mock assignment updated" });
+    }
+
+    const body = await request.json();
+    let leadIds: number[] = [];
+    if (Array.isArray(body.leadIds)) {
+      leadIds = body.leadIds.map((id: any) => parseInt(id, 10)).filter((id: number) => !isNaN(id));
+    } else if (body.leadId !== undefined) {
+      const parsed = parseInt(body.leadId, 10);
+      if (!isNaN(parsed)) leadIds = [parsed];
+    }
+
+    if (leadIds.length === 0) {
+      return NextResponse.json({ error: "No valid leadIds provided" }, { status: 400 });
+    }
+
+    const managerId = body.managerId && body.managerId !== "unassign" ? String(body.managerId).trim() : null;
+    const assignedBy = body.assignedBy ? String(body.assignedBy).trim() : "admin";
+
+    if (managerId) {
+      const mgr = await prisma.user.findUnique({ where: { id: managerId } });
+      if (!mgr) {
+        return NextResponse.json({ error: `Manager '${managerId}' not found` }, { status: 404 });
+      }
+
+      await prisma.$queryRawUnsafe(`
+        UPDATE businesses 
+        SET assigned_manager_id = $1, assigned_at = CURRENT_TIMESTAMP, assigned_by = $2
+        WHERE id = ANY($3::int[])
+      `, managerId, assignedBy, leadIds);
+
+      return NextResponse.json({
+        success: true,
+        count: leadIds.length,
+        managerId,
+        managerName: mgr.name,
+        message: `Successfully assigned ${leadIds.length} lead(s) to ${mgr.name}`,
+      });
+    } else {
+      // Unassign / clear assignment
+      await prisma.$queryRawUnsafe(`
+        UPDATE businesses 
+        SET assigned_manager_id = NULL, assigned_at = NULL, assigned_by = NULL
+        WHERE id = ANY($1::int[])
+      `, leadIds);
+
+      return NextResponse.json({
+        success: true,
+        count: leadIds.length,
+        managerId: null,
+        message: `Successfully unassigned ${leadIds.length} lead(s)`,
+      });
+    }
+  } catch (error) {
+    console.error("[API /api/leads PATCH] Assignment error:", error);
+    return NextResponse.json({ error: "Failed to update lead assignment" }, { status: 500 });
   }
 }

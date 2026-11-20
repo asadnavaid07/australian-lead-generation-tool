@@ -56,8 +56,7 @@ export default function Home() {
       .then((authData) => {
         if (authData.authenticated && authData.user) {
           setCurrentUser(authData.user);
-          if (authData.user.role === "manager") setActiveTab("manager-team");
-          else setActiveTab("leads");
+          setActiveTab("leads");
           loadDashboardData();
         } else {
           // Check localStorage fallback
@@ -71,8 +70,7 @@ export default function Home() {
 
           if (localBackup) {
             setCurrentUser(localBackup);
-            if (localBackup.role === "manager") setActiveTab("manager-team");
-            else setActiveTab("leads");
+            setActiveTab("leads");
             loadDashboardData();
           } else {
             setCurrentUser(null);
@@ -446,11 +444,7 @@ export default function Home() {
             return exists ? prev : [authenticatedUser, ...prev];
           });
           setCurrentUser(authenticatedUser);
-          if (authenticatedUser.role === "manager") {
-            setActiveTab("manager-team");
-          } else {
-            setActiveTab("leads");
-          }
+          setActiveTab("leads");
           setIsLoading(true);
           loadDashboardData();
         }}
@@ -490,8 +484,8 @@ export default function Home() {
           />
         )}
 
-        {/* Lead Directory (Members & Admins) */}
-        {activeTab === "leads" && currentUser.role !== "manager" && (
+        {/* Lead Directory (Admins, Managers & Members) */}
+        {activeTab === "leads" && (
           <LeadTable
             leads={leads}
             currentUser={currentUser}

@@ -23,6 +23,8 @@ import {
   ChevronRight,
   ChevronsLeft,
   ChevronsRight,
+  Briefcase,
+  Shield,
 } from "lucide-react";
 import { BusinessDetailModal } from "./BusinessDetailModal";
 import { LeadNotesModal } from "./LeadNotesModal";
@@ -88,6 +90,35 @@ export const LeadTable: React.FC<LeadTableProps> = ({
   const [serverTrades, setServerTrades] = useState<string[]>([]);
   const [isFetching, setIsFetching] = useState<boolean>(false);
 
+  // Manager Assignment State
+  const [selectedAssignedFilter, setSelectedAssignedFilter] = useState("all");
+  const [availableManagers, setAvailableManagers] = useState<{ id: string; name: string; email: string }[]>([]);
+  const [assignManagerModalLead, setAssignManagerModalLead] = useState<Lead | null>(null);
+  const [isBulkAssignModalOpen, setIsBulkAssignModalOpen] = useState<boolean>(false);
+  const [selectedManagerId, setSelectedManagerId] = useState<string>("");
+  const [selectedLeadIds, setSelectedLeadIds] = useState<Set<number>>(new Set());
+  const [isAssigning, setIsAssigning] = useState<boolean>(false);
+
+  // Consolidated managers list for assignment dropdowns
+  const allManagers = useMemo(() => {
+    const list: { id: string; name: string; email: string }[] = [];
+    const seen = new Set<string>();
+
+    (allUsers || []).filter((u) => u.role === "manager").forEach((u) => {
+      seen.add(u.id);
+      list.push({ id: u.id, name: u.name, email: u.email });
+    });
+
+    availableManagers.forEach((m) => {
+      if (!seen.has(m.id)) {
+        seen.add(m.id);
+        list.push(m);
+      }
+    });
+
+    return list;
+  }, [allUsers, availableManagers]);
+
   // Pagination State
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
@@ -103,7 +134,8 @@ export const LeadTable: React.FC<LeadTableProps> = ({
   // Reset to page 1 whenever any filter or search changes
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearch, selectedTrade, selectedTier, onlyFounders, pageSize]);
+    setSelectedLeadIds(new Set());
+  }, [debouncedSearch, selectedTrade, selectedTier, onlyFounders, pageSize, selectedAssignedFilter]);
 
   // Fetch paginated leads from /api/leads (connected to `businesses` table)
   React.useEffect(() => {
@@ -118,6 +150,14 @@ export const LeadTable: React.FC<LeadTableProps> = ({
     if (selectedTier !== "all") params.set("tier", selectedTier);
     if (onlyFounders) params.set("onlyFounders", "true");
 
+    // STRICT MANAGER ISOLATION:
+    // If the logged-in user is a Manager, request only leads assigned to this specific manager!
+    if (isManager) {
+      params.set("managerId", currentUser.id);
+    } else if (isAdmin && selectedAssignedFilter !== "all") {
+      params.set("assigned", selectedAssignedFilter);
+    }
+
     fetch(`/api/leads?${params.toString()}`)
       .then((r) => r.json())
       .then((data) => {
@@ -131,6 +171,9 @@ export const LeadTable: React.FC<LeadTableProps> = ({
           if (Array.isArray(data.trades) && data.trades.length > 0) {
             setServerTrades(data.trades);
           }
+          if (Array.isArray(data.managers) && data.managers.length > 0) {
+            setAvailableManagers(data.managers);
+          }
         }
       })
       .catch((err) => {
@@ -143,7 +186,80 @@ export const LeadTable: React.FC<LeadTableProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [currentPage, pageSize, debouncedSearch, selectedTrade, selectedTier, onlyFounders]);
+  }, [currentPage, pageSize, debouncedSearch, selectedTrade, selectedTier, onlyFounders, selectedAssignedFilter, isManager, isAdmin, currentUser.id]);
+
+  // Admin Assign to Manager Handler (Single or Bulk)
+  const handleAssignToManager = async (managerIdToAssign: string | null) => {
+    const targetLeadIds = assignManagerModalLead
+      ? [assignManagerModalLead.id]
+      : Array.from(selectedLeadIds);
+
+    if (targetLeadIds.length === 0) return;
+
+    setIsAssigning(true);
+    try {
+      const res = await fetch("/api/leads", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          leadIds: targetLeadIds,
+          managerId: managerIdToAssign,
+          assignedBy: currentUser.id,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || data.error) {
+        alert(data.error || "Failed to update lead assignment");
+        return;
+      }
+
+      const assignedMgr = allManagers.find((m) => m.id === managerIdToAssign);
+      const managerName = assignedMgr ? assignedMgr.name : null;
+
+      // Update in local state for instantaneous feedback
+      setServerLeads((prev) =>
+        prev.map((l) => {
+          if (targetLeadIds.includes(l.id)) {
+            return {
+              ...l,
+              assigned_manager_id: managerIdToAssign,
+              assigned_manager_name: managerName,
+              assigned_at: managerIdToAssign ? new Date().toISOString() : null,
+              assigned_by: currentUser.id,
+            };
+          }
+          return l;
+        })
+      );
+
+      setAssignManagerModalLead(null);
+      setIsBulkAssignModalOpen(false);
+      setSelectedLeadIds(new Set());
+    } catch (e) {
+      console.error("Assignment error:", e);
+      alert("Failed to assign leads. Please check your network connection.");
+    } finally {
+      setIsAssigning(false);
+    }
+  };
+
+  const toggleSelectRow = (leadId: number) => {
+    setSelectedLeadIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(leadId)) next.delete(leadId);
+      else next.add(leadId);
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (selectedLeadIds.size === paginatedLeads.length && paginatedLeads.length > 0) {
+      setSelectedLeadIds(new Set());
+    } else {
+      setSelectedLeadIds(new Set(paginatedLeads.map((l) => l.id)));
+    }
+  };
 
   // Map of notes per lead
   const notesByLead = useMemo(() => {
@@ -203,6 +319,71 @@ export const LeadTable: React.FC<LeadTableProps> = ({
 
   return (
     <div className="space-y-4 text-zinc-900">
+      {/* Manager Dedicated Workspace Banner */}
+      {isManager && (
+        <div className="bg-gradient-to-r from-purple-50 via-white to-purple-50/40 p-4 rounded-xl border border-purple-200/80 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-lg bg-purple-600 text-white flex items-center justify-center font-bold shadow-xs shrink-0">
+              <Briefcase className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-semibold text-zinc-900">
+                  {currentUser.name}’s Assigned Leads
+                </h2>
+                <span className="text-[10px] font-semibold text-purple-700 bg-purple-100/70 px-2 py-0.5 rounded-full">
+                  Manager Account
+                </span>
+              </div>
+              <p className="text-[11px] text-zinc-500 mt-0.5">
+                Displaying only leads assigned specifically to your management by workspace administration.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className="text-xs font-semibold text-purple-900 bg-white px-3 py-1.5 rounded-lg border border-purple-200 shadow-xs">
+              {totalCount.toLocaleString()} Leads Assigned
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* Admin: Bulk Selection Action Ribbon */}
+      {isAdmin && selectedLeadIds.size > 0 && (
+        <div className="bg-zinc-900 text-white px-4 py-3 rounded-xl shadow-md flex items-center justify-between animate-in fade-in duration-150">
+          <div className="flex items-center gap-2.5 text-xs">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span className="font-semibold text-white">{selectedLeadIds.size}</span>
+            <span className="text-zinc-300">businesses selected on this page</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                if (allManagers.length > 0) setSelectedManagerId(allManagers[0].id);
+                setIsBulkAssignModalOpen(true);
+              }}
+              className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-xs font-semibold shadow-xs flex items-center gap-1.5 transition-colors"
+            >
+              <UserPlus className="w-3.5 h-3.5" />
+              <span>Assign to Manager</span>
+            </button>
+            <button
+              onClick={() => handleAssignToManager(null)}
+              disabled={isAssigning}
+              className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 rounded-lg text-xs font-medium transition-colors"
+            >
+              Unassign
+            </button>
+            <button
+              onClick={() => setSelectedLeadIds(new Set())}
+              className="px-2.5 py-1.5 text-zinc-400 hover:text-white text-xs transition-colors"
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Search & Filter Toolbar */}
       <div className="bg-white rounded-xl p-4 border border-zinc-200/80 shadow-xs space-y-3">
         <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
@@ -220,6 +401,25 @@ export const LeadTable: React.FC<LeadTableProps> = ({
 
           {/* Tier & Flag Controls */}
           <div className="flex flex-wrap items-center gap-2">
+            {/* Admin Only: Manager Assignment Filter */}
+            {isAdmin && (
+              <select
+                value={selectedAssignedFilter}
+                onChange={(e) => setSelectedAssignedFilter(e.target.value)}
+                aria-label="Manager Assignment Filter"
+                className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg text-xs font-medium text-zinc-800 focus:outline-none focus:border-zinc-900 cursor-pointer"
+              >
+                <option value="all">All Assignments</option>
+                <option value="unassigned">Unassigned Only</option>
+                <option value="assigned">Assigned to Any Manager</option>
+                {allManagers.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    Assigned: {m.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
             <select
               value={selectedTier}
               onChange={(e) => setSelectedTier(e.target.value)}
@@ -340,10 +540,25 @@ export const LeadTable: React.FC<LeadTableProps> = ({
       {viewMode === "cards" ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {displayLeads.length === 0 ? (
-            <div className="col-span-full bg-white rounded-xl p-12 text-center border border-zinc-200/80 shadow-xs">
-              <AlertTriangle className="w-8 h-8 text-zinc-300 mx-auto mb-2" />
-              <h3 className="font-semibold text-zinc-900 text-sm">No businesses match your filters</h3>
-              <p className="text-xs text-zinc-400 mt-0.5">Try resetting search keywords or trade selections.</p>
+            <div className="col-span-full bg-white rounded-xl p-16 text-center border border-dashed border-zinc-300 shadow-xs">
+              {isManager ? (
+                <div className="max-w-md mx-auto space-y-2">
+                  <div className="w-12 h-12 rounded-full bg-purple-50 text-purple-600 flex items-center justify-center mx-auto mb-3">
+                    <Briefcase className="w-6 h-6" />
+                  </div>
+                  <h3 className="font-semibold text-zinc-900 text-sm">No Leads Assigned Yet</h3>
+                  <p className="text-xs text-zinc-500 max-w-sm mx-auto mt-1 leading-relaxed">
+                    Your workspace administrator has not assigned any leads to your manager account yet. 
+                    Once leads are allocated to you, they will appear here with full verified contacts and owner intelligence.
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <AlertTriangle className="w-8 h-8 text-zinc-300 mx-auto mb-2" />
+                  <h3 className="font-semibold text-zinc-900 text-sm">No businesses match your filters</h3>
+                  <p className="text-xs text-zinc-400 mt-0.5">Try resetting search keywords or trade selections.</p>
+                </div>
+              )}
             </div>
           ) : (
             paginatedLeads.map((lead) => {
@@ -355,9 +570,19 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                 >
                   <div>
                     <div className="flex items-start justify-between gap-2 mb-1.5">
-                      <span className="text-[10px] font-medium uppercase tracking-wider bg-zinc-100 text-zinc-700 px-2 py-0.5 rounded border border-zinc-200">
-                        {lead.trade}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {isAdmin && (
+                          <input
+                            type="checkbox"
+                            checked={selectedLeadIds.has(lead.id)}
+                            onChange={() => toggleSelectRow(lead.id)}
+                            className="rounded border-zinc-300 text-purple-600 focus:ring-purple-500 cursor-pointer mr-1"
+                          />
+                        )}
+                        <span className="text-[10px] font-medium uppercase tracking-wider bg-zinc-100 text-zinc-700 px-2 py-0.5 rounded border border-zinc-200">
+                          {lead.trade}
+                        </span>
+                      </div>
                       <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-zinc-100 text-zinc-700 border border-zinc-200 shrink-0">
                         {lead.tier}
                       </span>
@@ -417,8 +642,36 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                     )}
                   </div>
 
+                  {/* Manager Provenance Tag */}
+                  <div className="flex items-center justify-between text-[11px] pt-1 border-t border-zinc-100">
+                    <span className="text-zinc-400 font-medium">Assigned:</span>
+                    {lead.assigned_manager_name ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-purple-700 bg-purple-50 border border-purple-200/80 px-2 py-0.5 rounded-full">
+                        <UserCheck className="w-3 h-3 text-purple-600" />
+                        <span className="truncate max-w-[150px]">{lead.assigned_manager_name}</span>
+                      </span>
+                    ) : (
+                      <span className="text-zinc-400 italic">Unassigned</span>
+                    )}
+                  </div>
+
                   {/* Actions */}
-                  <div className="pt-3 border-t border-zinc-100 flex items-center justify-end gap-1.5">
+                  <div className="pt-2 border-t border-zinc-100 flex items-center justify-end gap-1.5">
+                    {/* Admin: Assign to Manager */}
+                    {isAdmin && (
+                      <button
+                        onClick={() => {
+                          setAssignManagerModalLead(lead);
+                          setSelectedManagerId(lead.assigned_manager_id || (allManagers.length > 0 ? allManagers[0].id : ""));
+                        }}
+                        className="px-2.5 py-1.5 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-lg text-xs font-semibold flex items-center gap-1 border border-purple-200 transition-colors"
+                        title="Assign lead to manager"
+                      >
+                        <UserPlus className="w-3.5 h-3.5 text-purple-600" />
+                        <span>{lead.assigned_manager_id ? "Reassign" : "Assign"}</span>
+                      </button>
+                    )}
+
                     <button
                       onClick={() => setModalLead(lead)}
                       className="p-1.5 bg-white hover:bg-zinc-100 text-zinc-700 rounded-lg text-xs border border-zinc-200 transition-colors"
@@ -464,21 +717,47 @@ export const LeadTable: React.FC<LeadTableProps> = ({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-zinc-50 border-b border-zinc-200/80 text-[11px] font-medium text-zinc-500 uppercase tracking-wider">
+                  {isAdmin && (
+                    <th className="py-3 px-3 w-8">
+                      <input
+                        type="checkbox"
+                        checked={paginatedLeads.length > 0 && selectedLeadIds.size === paginatedLeads.length}
+                        onChange={toggleSelectAll}
+                        className="rounded border-zinc-300 text-purple-600 focus:ring-purple-500 cursor-pointer"
+                        title="Select All on page"
+                      />
+                    </th>
+                  )}
                   <th className="py-3 px-4">Business & Trade</th>
                   <th className="py-3 px-4">Decision Maker</th>
                   <th className="py-3 px-4">Official ABN</th>
                   <th className="py-3 px-4">Phone & Email</th>
                   <th className="py-3 px-4">Tier</th>
+                  {isAdmin && <th className="py-3 px-4">Assigned Manager</th>}
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
                 {displayLeads.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="text-center py-12 text-zinc-400">
-                      <AlertTriangle className="w-6 h-6 mx-auto mb-1 text-zinc-300" />
-                      <p className="font-medium text-zinc-700">No matching leads found</p>
-                      <p className="text-[11px] text-zinc-400">Adjust your search terms or active filters.</p>
+                    <td colSpan={isAdmin ? 8 : 6} className="text-center py-16 text-zinc-400">
+                      {isManager ? (
+                        <div className="max-w-md mx-auto space-y-2">
+                          <div className="w-10 h-10 rounded-full bg-purple-50 text-purple-600 flex items-center justify-center mx-auto mb-2">
+                            <Briefcase className="w-5 h-5" />
+                          </div>
+                          <p className="font-semibold text-zinc-800 text-sm">No Leads Assigned Yet</p>
+                          <p className="text-xs text-zinc-500 leading-relaxed">
+                            Your administrator has not assigned any leads to your account yet. When leads are allocated to you, they will appear here with full business, phone, and owner intelligence.
+                          </p>
+                        </div>
+                      ) : (
+                        <div>
+                          <AlertTriangle className="w-6 h-6 mx-auto mb-1 text-zinc-300" />
+                          <p className="font-medium text-zinc-700">No matching leads found</p>
+                          <p className="text-[11px] text-zinc-400">Adjust your search terms or active filters.</p>
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ) : (
@@ -492,6 +771,18 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                           isUsedByCurrent ? "bg-zinc-50/40" : ""
                         }`}
                       >
+                        {/* Checkbox for Admin */}
+                        {isAdmin && (
+                          <td className="py-3 px-3 w-8">
+                            <input
+                              type="checkbox"
+                              checked={selectedLeadIds.has(lead.id)}
+                              onChange={() => toggleSelectRow(lead.id)}
+                              className="rounded border-zinc-300 text-purple-600 focus:ring-purple-500 cursor-pointer"
+                            />
+                          </td>
+                        )}
+
                         {/* Business Name */}
                         <td className="py-3 px-4 max-w-[260px]">
                           <button
@@ -579,9 +870,37 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                           </span>
                         </td>
 
+                        {/* Assigned Manager (Admin Only) */}
+                        {isAdmin && (
+                          <td className="py-3 px-4 min-w-[140px]">
+                            {lead.assigned_manager_name ? (
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-200/80 px-2.5 py-0.5 rounded-full">
+                                <UserCheck className="w-3 h-3 text-purple-600" />
+                                <span className="truncate max-w-[120px]">{lead.assigned_manager_name}</span>
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-zinc-400 italic">Unassigned</span>
+                            )}
+                          </td>
+                        )}
+
                         {/* Actions */}
                         <td className="py-3 px-4 text-right">
                           <div className="flex items-center justify-end gap-1.5 shrink-0">
+                            {/* Admin: Assign to Manager Button */}
+                            {isAdmin && (
+                              <button
+                                onClick={() => {
+                                  setAssignManagerModalLead(lead);
+                                  setSelectedManagerId(lead.assigned_manager_id || (allManagers.length > 0 ? allManagers[0].id : ""));
+                                }}
+                                className="px-2.5 py-1 bg-purple-50 hover:bg-purple-100 text-purple-700 rounded-md text-xs font-semibold flex items-center gap-1 border border-purple-200 transition-colors"
+                                title="Assign lead to manager"
+                              >
+                                <UserPlus className="w-3 h-3 text-purple-600" />
+                                <span>{lead.assigned_manager_id ? "Reassign" : "Assign"}</span>
+                              </button>
+                            )}
                             {/* Notes Button: Members only see 'Note' and whether they added one; counts are hidden */}
                             {(() => {
                               const isPrivileged = isAdmin || isManager;
@@ -807,7 +1126,7 @@ export const LeadTable: React.FC<LeadTableProps> = ({
         onDeleteNote={onDeleteNote}
       />
 
-      {/* Assign Modal */}
+      {/* Assign Modal (Manager to Rep) */}
       {assignModalLead && (
         <div
           className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4"
@@ -882,6 +1201,129 @@ export const LeadTable: React.FC<LeadTableProps> = ({
               >
                 Confirm Allocation
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Admin: Assign Lead to Manager Modal (Single or Bulk) */}
+      {(assignManagerModalLead || isBulkAssignModalOpen) && (
+        <div
+          className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-100"
+          onClick={() => {
+            setAssignManagerModalLead(null);
+            setIsBulkAssignModalOpen(false);
+          }}
+        >
+          <div
+            className="bg-white w-full max-w-md rounded-xl shadow-2xl border border-zinc-200 p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-zinc-100 pb-3">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-purple-50 text-purple-700 flex items-center justify-center shrink-0">
+                  <UserPlus className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-semibold text-zinc-900 text-sm">
+                    {isBulkAssignModalOpen
+                      ? `Assign ${selectedLeadIds.size} Leads to Manager`
+                      : "Assign Lead to Manager"}
+                  </h3>
+                  <p className="text-[11px] text-zinc-500">
+                    Allocated leads will only be visible to the designated manager.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setAssignManagerModalLead(null);
+                  setIsBulkAssignModalOpen(false);
+                }}
+                className="text-zinc-400 hover:text-zinc-700 text-sm p-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            {assignManagerModalLead && (
+              <div className="bg-zinc-50 p-3 rounded-lg border border-zinc-200/80">
+                <div className="text-xs font-semibold text-zinc-900">
+                  {assignManagerModalLead.business_name}
+                </div>
+                <div className="text-[11px] text-zinc-500 mt-0.5">
+                  {assignManagerModalLead.trade} • {assignManagerModalLead.suburb}, NSW • {assignManagerModalLead.tier} Tier
+                </div>
+                {assignManagerModalLead.assigned_manager_name && (
+                  <div className="mt-2 pt-2 border-t border-zinc-200/60 text-[11px] text-purple-700 font-medium flex items-center gap-1">
+                    <UserCheck className="w-3.5 h-3.5 text-purple-600" />
+                    <span>Currently assigned to: {assignManagerModalLead.assigned_manager_name}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-medium text-zinc-500 uppercase tracking-wider mb-1.5">
+                Designated Manager:
+              </label>
+              {allManagers.length === 0 ? (
+                <div className="p-3 bg-amber-50 text-amber-800 rounded-lg text-xs border border-amber-200">
+                  No accounts with the <b>Manager</b> role were found.
+                </div>
+              ) : (
+                <select
+                  value={selectedManagerId}
+                  onChange={(e) => setSelectedManagerId(e.target.value)}
+                  className="w-full text-xs p-2.5 bg-zinc-50 border border-zinc-200 rounded-lg font-medium text-zinc-900 focus:outline-none focus:border-purple-600"
+                >
+                  <option value="">-- Choose Manager --</option>
+                  {allManagers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name} ({m.email})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <p className="text-[11px] text-zinc-500 leading-relaxed">
+              When assigned, this lead will appear exclusively in the selected manager’s dashboard. General members and other managers cannot access it.
+            </p>
+
+            <div className="pt-2 border-t border-zinc-100 flex items-center justify-between gap-2">
+              <div>
+                {assignManagerModalLead?.assigned_manager_id && (
+                  <button
+                    type="button"
+                    onClick={() => handleAssignToManager(null)}
+                    disabled={isAssigning}
+                    className="px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 rounded-lg border border-red-200 transition-colors"
+                  >
+                    Unassign
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAssignManagerModalLead(null);
+                    setIsBulkAssignModalOpen(false);
+                  }}
+                  className="px-3.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 rounded-lg border border-zinc-200 transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAssignToManager(selectedManagerId)}
+                  disabled={!selectedManagerId || isAssigning}
+                  className="px-4 py-1.5 text-xs font-semibold bg-purple-600 hover:bg-purple-700 text-white rounded-lg shadow-sm transition-colors disabled:opacity-50"
+                >
+                  {isAssigning ? "Assigning..." : "Confirm Assignment"}
+                </button>
+              </div>
             </div>
           </div>
         </div>

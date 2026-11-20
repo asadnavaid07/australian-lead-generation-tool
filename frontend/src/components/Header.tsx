@@ -8,6 +8,7 @@ import {
   LogOut,
   Shield,
   User as UserIcon,
+  Briefcase,
 } from "lucide-react";
 
 interface HeaderProps {
@@ -35,7 +36,7 @@ export const Header: React.FC<HeaderProps> = ({
           <div className="flex items-center gap-6">
             <div
               className="flex items-center gap-2.5 cursor-pointer"
-              onClick={() => onSelectTab(isManager ? "manager-team" : "leads")}
+              onClick={() => onSelectTab("leads")}
             >
               <div className="w-8 h-8 rounded-lg bg-zinc-900 text-white flex items-center justify-center font-bold text-sm">
                 AL
@@ -63,6 +64,21 @@ export const Header: React.FC<HeaderProps> = ({
                   }`}
                 >
                   Lead Directory
+                </button>
+              )}
+
+              {/* Manager: My Assigned Leads */}
+              {isManager && (
+                <button
+                  onClick={() => onSelectTab("leads")}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                    activeTab === "leads"
+                      ? "bg-white text-zinc-900 shadow-sm"
+                      : "text-zinc-600 hover:text-zinc-900"
+                  }`}
+                >
+                  <Briefcase className="w-3.5 h-3.5 text-zinc-500" />
+                  <span>My Assigned Leads</span>
                 </button>
               )}
 

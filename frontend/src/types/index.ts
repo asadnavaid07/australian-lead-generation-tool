@@ -60,6 +60,10 @@ export interface Lead {
   score: number;
   tier: LeadTier;
   evidence: EvidenceRecord[];
+  assigned_manager_id?: string | null;
+  assigned_manager_name?: string | null;
+  assigned_at?: string | null;
+  assigned_by?: string | null;
 }
 
 export interface UserLeadAction {
