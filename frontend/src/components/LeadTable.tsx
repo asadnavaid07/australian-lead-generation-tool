@@ -432,6 +432,8 @@ export const LeadTable: React.FC<LeadTableProps> = ({
               <option value="Low">Low Tier</option>
             </select>
 
+            {/* Direct Owners Only (Commented out for now as requested) */}
+            {/*
             <button
               onClick={() => setOnlyFounders(!onlyFounders)}
               className={`px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center gap-1.5 border ${
@@ -443,6 +445,7 @@ export const LeadTable: React.FC<LeadTableProps> = ({
               <UserCheck className="w-3.5 h-3.5" />
               <span>Direct Owners Only</span>
             </button>
+            */}
 
             {/* View Mode Toggle */}
             <div className="flex items-center bg-zinc-100 p-0.5 rounded-lg border border-zinc-200/60">
