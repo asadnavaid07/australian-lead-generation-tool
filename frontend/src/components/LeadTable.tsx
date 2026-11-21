@@ -167,6 +167,8 @@ export const LeadTable: React.FC<LeadTableProps> = ({
       }
     } else if (isAdmin && selectedAssignedFilter !== "all") {
       params.set("assigned", selectedAssignedFilter);
+    } else if (!isAdmin && !isManager) {
+      params.set("memberId", currentUser.id);
     }
 
     fetch(`/api/leads?${params.toString()}`)

@@ -18,8 +18,12 @@ import {
   CheckCircle2,
   AlertCircle,
   UserPlus,
+  Clock,
   X,
+  Eye,
 } from "lucide-react";
+import { Lead } from "../types";
+import { BusinessDetailModal } from "./BusinessDetailModal";
 
 interface MemberLead {
   id: number;
@@ -32,6 +36,10 @@ interface MemberLead {
   assigned_manager_id: string;
   assigned_member_id: string;
   assigned_member_at: string;
+  is_claimed?: boolean;
+  claimed_at?: string | null;
+  outreach_status?: string | null;
+  claim_notes?: string | null;
 }
 
 interface MemberItem {
@@ -43,6 +51,7 @@ interface MemberItem {
   managerId?: string;
   joinedAt: string;
   leadCount: number;
+  claimedCount?: number;
   leads?: MemberLead[];
 }
 
@@ -56,6 +65,7 @@ interface ManagerItem {
   totalAllocatedLeads: number;
   delegatedToMembersCount: number;
   unassignedToMembersCount: number;
+  claimedByMembersCount?: number;
   members: MemberItem[];
 }
 
@@ -65,7 +75,9 @@ interface TrackingSummary {
   totalUnassignedMembers: number;
   totalLeadsAllocated: number;
   totalLeadsDelegated: number;
+  totalLeadsClaimed?: number;
   delegationRate: number;
+  claimRate?: number;
 }
 
 export const AdminManagerTrackingView: React.FC = () => {
@@ -78,6 +90,26 @@ export const AdminManagerTrackingView: React.FC = () => {
 
   // Inspect leads modal
   const [inspectingMember, setInspectingMember] = useState<MemberItem | null>(null);
+  const [leadModalTab, setLeadModalTab] = useState<"all" | "claimed" | "pending">("all");
+  const [detailLead, setDetailLead] = useState<Lead | null>(null);
+  const [loadingLeadId, setLoadingLeadId] = useState<number | null>(null);
+
+  const handleOpenLeadDetail = async (leadId: number) => {
+    setLoadingLeadId(leadId);
+    try {
+      const res = await fetch(`/api/leads?id=${leadId}`);
+      const data = await res.json();
+      if (data && data.lead) {
+        setDetailLead(data.lead);
+      } else if (data && Array.isArray(data.leads) && data.leads.length > 0) {
+        setDetailLead(data.leads[0]);
+      }
+    } catch (err) {
+      console.error("Failed to load lead details:", err);
+    } finally {
+      setLoadingLeadId(null);
+    }
+  };
 
   // Assign member modal / state
   const [assigningMember, setAssigningMember] = useState<MemberItem | null>(null);
@@ -102,7 +134,7 @@ export const AdminManagerTrackingView: React.FC = () => {
         setExpandedManagers(initialExpanded);
       }
     } catch (e) {
-      console.error("Failed to load manager tracking data:", e);
+      console.error("Error fetching manager tracking data:", e);
     } finally {
       setLoading(false);
     }
@@ -115,8 +147,11 @@ export const AdminManagerTrackingView: React.FC = () => {
   const toggleExpandManager = (mgrId: string) => {
     setExpandedManagers((prev) => {
       const next = new Set(prev);
-      if (next.has(mgrId)) next.delete(mgrId);
-      else next.add(mgrId);
+      if (next.has(mgrId)) {
+        next.delete(mgrId);
+      } else {
+        next.add(mgrId);
+      }
       return next;
     });
   };
@@ -171,7 +206,7 @@ export const AdminManagerTrackingView: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-zinc-500 mt-1">
-            Audit manager lead allocations, member team assignments, and drill down into leads assigned to each team member.
+            Audit manager lead allocations, member team assignments, and drill down into leads claimed by each team member.
           </p>
         </div>
 
@@ -189,7 +224,7 @@ export const AdminManagerTrackingView: React.FC = () => {
 
       {/* KPI Summary Strip */}
       {summary && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           <div className="bg-white p-4 rounded-xl border border-zinc-200/80 shadow-xs">
             <div className="flex items-center justify-between text-zinc-400">
               <span className="text-[11px] font-medium uppercase tracking-wider">Active Managers</span>
@@ -222,17 +257,30 @@ export const AdminManagerTrackingView: React.FC = () => {
             <div className="text-2xl font-bold text-zinc-900 mt-2">
               {summary.totalLeadsAllocated.toLocaleString()}
             </div>
-            <div className="text-[11px] text-zinc-500 mt-0.5">Allocated by Admin to managers</div>
+            <div className="text-[11px] text-zinc-500 mt-0.5">Allocated to managers</div>
           </div>
 
           <div className="bg-white p-4 rounded-xl border border-zinc-200/80 shadow-xs">
             <div className="flex items-center justify-between text-zinc-400">
               <span className="text-[11px] font-medium uppercase tracking-wider">Delegation Rate</span>
-              <Layers className="w-4 h-4 text-emerald-500" />
+              <Layers className="w-4 h-4 text-purple-500" />
             </div>
-            <div className="text-2xl font-bold text-emerald-600 mt-2">{summary.delegationRate}%</div>
+            <div className="text-2xl font-bold text-purple-600 mt-2">{summary.delegationRate}%</div>
             <div className="text-[11px] text-zinc-500 mt-0.5">
-              {summary.totalLeadsDelegated.toLocaleString()} leads assigned to members
+              {summary.totalLeadsDelegated.toLocaleString()} given to members
+            </div>
+          </div>
+
+          <div className="bg-white p-4 rounded-xl border border-zinc-200/80 shadow-xs">
+            <div className="flex items-center justify-between text-zinc-400">
+              <span className="text-[11px] font-medium uppercase tracking-wider">Total Claimed Leads</span>
+              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+            </div>
+            <div className="text-2xl font-bold text-emerald-600 mt-2">
+              {(summary.totalLeadsClaimed || 0).toLocaleString()}
+            </div>
+            <div className="text-[11px] text-zinc-500 mt-0.5">
+              {summary.claimRate || 0}% of delegated leads
             </div>
           </div>
         </div>
@@ -355,26 +403,31 @@ export const AdminManagerTrackingView: React.FC = () => {
                   </div>
 
                   {/* Manager Stats Strip */}
-                  <div className="flex flex-wrap items-center gap-4 text-xs">
+                  <div className="flex flex-wrap items-center gap-3 text-xs">
                     <div className="bg-white px-3 py-1.5 rounded-lg border border-zinc-200 shadow-2xs">
-                      <span className="text-zinc-400 font-medium mr-1.5">Allocated Leads:</span>
+                      <span className="text-zinc-400 font-medium mr-1.5">Allocated:</span>
                       <strong className="text-zinc-900 font-bold">{mgr.totalAllocatedLeads.toLocaleString()}</strong>
                     </div>
 
                     <div className="bg-white px-3 py-1.5 rounded-lg border border-zinc-200 shadow-2xs">
-                      <span className="text-zinc-400 font-medium mr-1.5">Assigned to Members:</span>
-                      <strong className="text-emerald-700 font-bold">{mgr.delegatedToMembersCount.toLocaleString()}</strong>
+                      <span className="text-zinc-400 font-medium mr-1.5">Given to Members:</span>
+                      <strong className="text-purple-700 font-bold">{mgr.delegatedToMembersCount.toLocaleString()}</strong>
                       <span className="text-zinc-400 ml-1">({delegationPct}%)</span>
                     </div>
 
+                    <div className="bg-emerald-50 px-3 py-1.5 rounded-lg border border-emerald-200/70 shadow-2xs text-emerald-900">
+                      <span className="font-medium mr-1.5">Claimed by Reps:</span>
+                      <strong className="font-bold">{mgr.claimedByMembersCount || 0}</strong>
+                    </div>
+
                     <div className="bg-white px-3 py-1.5 rounded-lg border border-zinc-200 shadow-2xs">
-                      <span className="text-zinc-400 font-medium mr-1.5">Unassigned in Pool:</span>
+                      <span className="text-zinc-400 font-medium mr-1.5">Pool Balance:</span>
                       <strong className="text-zinc-700 font-semibold">{mgr.unassignedToMembersCount.toLocaleString()}</strong>
                     </div>
 
                     <div className="bg-purple-50 px-3 py-1.5 rounded-lg border border-purple-200/60 shadow-2xs text-purple-900">
-                      <span className="font-medium mr-1.5">Team Size:</span>
-                      <strong className="font-bold">{mgr.members.length} Member{mgr.members.length !== 1 ? "s" : ""}</strong>
+                      <span className="font-medium mr-1.5">Team:</span>
+                      <strong className="font-bold">{mgr.members.length} Rep{mgr.members.length !== 1 ? "s" : ""}</strong>
                     </div>
                   </div>
                 </div>
@@ -428,7 +481,7 @@ export const AdminManagerTrackingView: React.FC = () => {
                             key={member.id}
                             className="bg-zinc-50/60 rounded-xl p-3.5 border border-zinc-200/80 shadow-2xs hover:border-zinc-300 transition-colors flex flex-col justify-between"
                           >
-                            <div className="space-y-2">
+                            <div className="space-y-2.5">
                               <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-2.5">
                                   <img
@@ -456,20 +509,37 @@ export const AdminManagerTrackingView: React.FC = () => {
                               </div>
 
                               <div className="bg-white p-2.5 rounded-lg border border-zinc-200/70 flex items-center justify-between text-xs">
-                                <span className="text-zinc-500 font-medium">Assigned Leads:</span>
-                                <span className="font-bold text-zinc-900 bg-purple-50 text-purple-700 px-2 py-0.5 rounded border border-purple-200/60">
-                                  {member.leadCount} lead{member.leadCount !== 1 ? "s" : ""}
-                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-zinc-500 font-medium">Given:</span>
+                                  <span className="font-bold text-zinc-900 bg-purple-50 text-purple-700 px-2 py-0.5 rounded border border-purple-200/60">
+                                    {member.leadCount}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-zinc-500 font-medium">Claimed:</span>
+                                  <span
+                                    className={`font-bold px-2 py-0.5 rounded border text-[11px] ${
+                                      (member.claimedCount || 0) > 0
+                                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                        : "bg-zinc-50 text-zinc-500 border-zinc-200"
+                                    }`}
+                                  >
+                                    {member.claimedCount || 0}
+                                  </span>
+                                </div>
                               </div>
                             </div>
 
                             {/* Member Actions */}
                             <div className="pt-3 mt-3 border-t border-zinc-200/60 flex items-center justify-between gap-2">
                               <button
-                                onClick={() => setInspectingMember(member)}
-                                className="px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-lg text-xs font-semibold shadow-2xs flex items-center gap-1 transition-colors"
+                                onClick={() => {
+                                  setInspectingMember(member);
+                                  setLeadModalTab("all");
+                                }}
+                                className="px-2.5 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-white rounded-lg text-xs font-semibold shadow-2xs flex items-center gap-1.5 transition-colors"
                               >
-                                <span>View Leads</span>
+                                <span>Inspect Leads</span>
                                 <span className="bg-zinc-700 text-zinc-200 text-[10px] px-1.5 py-0.2 rounded font-mono">
                                   {member.leadCount}
                                 </span>
@@ -497,7 +567,7 @@ export const AdminManagerTrackingView: React.FC = () => {
         )}
       </div>
 
-      {/* MODAL 1: Inspect Member Assigned Leads */}
+      {/* MODAL 1: Inspect Member Assigned & Claimed Leads */}
       {inspectingMember && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in duration-150">
           <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[85vh] shadow-2xl border border-zinc-200 flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
@@ -511,13 +581,16 @@ export const AdminManagerTrackingView: React.FC = () => {
                 />
                 <div>
                   <h3 className="font-bold text-zinc-900 text-base flex items-center gap-2">
-                    <span>{inspectingMember.name}&apos;s Assigned Leads</span>
+                    <span>{inspectingMember.name}&apos;s Leads & Claims</span>
                     <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-purple-100 text-purple-800 border border-purple-200">
-                      {inspectingMember.leadCount} Total
+                      {inspectingMember.leadCount} Given
+                    </span>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                      {inspectingMember.claimedCount || 0} Claimed
                     </span>
                   </h3>
                   <div className="text-xs text-zinc-500">
-                    Showing leads delegated to this member by their overseeing manager.
+                    Audit leads delegated to this representative and their current outreach claims.
                   </div>
                 </div>
               </div>
@@ -530,73 +603,157 @@ export const AdminManagerTrackingView: React.FC = () => {
               </button>
             </div>
 
+            {/* Filter Tabs inside Modal */}
+            <div className="px-6 py-2.5 bg-white border-b border-zinc-200/80 flex items-center gap-2">
+              <button
+                onClick={() => setLeadModalTab("all")}
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                  leadModalTab === "all"
+                    ? "bg-zinc-900 text-white"
+                    : "text-zinc-600 hover:bg-zinc-100"
+                }`}
+              >
+                All Assigned ({inspectingMember.leadCount})
+              </button>
+              <button
+                onClick={() => setLeadModalTab("claimed")}
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                  leadModalTab === "claimed"
+                    ? "bg-emerald-600 text-white"
+                    : "text-zinc-600 hover:bg-zinc-100"
+                }`}
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Claimed Leads ({inspectingMember.claimedCount || 0})</span>
+              </button>
+              <button
+                onClick={() => setLeadModalTab("pending")}
+                className={`px-3 py-1 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                  leadModalTab === "pending"
+                    ? "bg-amber-600 text-white"
+                    : "text-zinc-600 hover:bg-zinc-100"
+                }`}
+              >
+                <Clock className="w-3.5 h-3.5" />
+                <span>Pending Outreach ({Math.max(0, inspectingMember.leadCount - (inspectingMember.claimedCount || 0))})</span>
+              </button>
+            </div>
+
             {/* Modal Content / Leads Table */}
             <div className="p-6 overflow-y-auto flex-1">
-              {!inspectingMember.leads || inspectingMember.leads.length === 0 ? (
-                <div className="p-8 text-center text-zinc-400 text-xs">
-                  No active leads have been delegated to {inspectingMember.name} yet.
-                </div>
-              ) : (
-                <div className="border border-zinc-200 rounded-xl overflow-hidden shadow-2xs">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 font-semibold uppercase tracking-wider text-[10px]">
-                      <tr>
-                        <th className="py-2.5 px-3">Business</th>
-                        <th className="py-2.5 px-3">Trade</th>
-                        <th className="py-2.5 px-3">Location</th>
-                        <th className="py-2.5 px-3">Contact</th>
-                        <th className="py-2.5 px-3">Tier</th>
-                        <th className="py-2.5 px-3 text-right">Delegated</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-200/70">
-                      {inspectingMember.leads.map((lead) => {
-                        const isMobile =
-                          lead.phone_e164 &&
-                          (lead.phone_e164.startsWith("+614") || lead.phone_e164.startsWith("04"));
-                        return (
-                          <tr key={lead.id} className="hover:bg-zinc-50/80 transition-colors">
-                            <td className="py-2.5 px-3 font-semibold text-zinc-900 max-w-[200px] truncate">
-                              {lead.business_name}
-                            </td>
-                            <td className="py-2.5 px-3 text-zinc-600 capitalize">{lead.trade}</td>
-                            <td className="py-2.5 px-3 text-zinc-500 truncate">
-                              {lead.suburb}, {lead.state || "NSW"}
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <div className="flex items-center gap-1.5 text-zinc-800">
-                                <Phone className="w-3 h-3 text-zinc-400 shrink-0" />
-                                <span className="font-mono text-[11px]">{lead.phone_e164 || "—"}</span>
-                                {isMobile && (
-                                  <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                    Mobile
+              {(() => {
+                const filteredLeads = (inspectingMember.leads || []).filter((l) => {
+                  if (leadModalTab === "claimed") return l.is_claimed;
+                  if (leadModalTab === "pending") return !l.is_claimed;
+                  return true;
+                });
+
+                if (filteredLeads.length === 0) {
+                  return (
+                    <div className="p-10 text-center text-zinc-400 text-xs">
+                      No leads match this view for {inspectingMember.name}.
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="border border-zinc-200 rounded-xl overflow-hidden shadow-2xs">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-zinc-50 border-b border-zinc-200 text-zinc-500 font-semibold uppercase tracking-wider text-[10px]">
+                        <tr>
+                          <th className="py-2.5 px-3">Business</th>
+                          <th className="py-2.5 px-3">Trade</th>
+                          <th className="py-2.5 px-3">Location</th>
+                          <th className="py-2.5 px-3">Contact</th>
+                          <th className="py-2.5 px-3">Tier</th>
+                          <th className="py-2.5 px-3">Status</th>
+                          <th className="py-2.5 px-3">Delegated</th>
+                          <th className="py-2.5 px-3 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-200/70">
+                        {filteredLeads.map((lead) => {
+                          const isMobile =
+                            lead.phone_e164 &&
+                            (lead.phone_e164.startsWith("+614") || lead.phone_e164.startsWith("04"));
+                          return (
+                            <tr key={lead.id} className="hover:bg-zinc-50/80 transition-colors">
+                              <td className="py-2.5 px-3 font-semibold text-zinc-900 max-w-[180px] truncate">
+                                <button
+                                  onClick={() => handleOpenLeadDetail(lead.id)}
+                                  className="hover:text-purple-600 hover:underline text-left inline-flex items-center gap-1 transition-colors group"
+                                  title="Click to view full lead details"
+                                >
+                                  <span>{lead.business_name}</span>
+                                  <ExternalLink className="w-3 h-3 text-zinc-400 opacity-60 group-hover:opacity-100 group-hover:text-purple-600" />
+                                </button>
+                              </td>
+                              <td className="py-2.5 px-3 text-zinc-600 capitalize">{lead.trade}</td>
+                              <td className="py-2.5 px-3 text-zinc-500 truncate">
+                                {lead.suburb}, {lead.state || "NSW"}
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <div className="flex items-center gap-1.5 text-zinc-800">
+                                  <Phone className="w-3 h-3 text-zinc-400 shrink-0" />
+                                  <span className="font-mono text-[11px]">{lead.phone_e164 || "—"}</span>
+                                  {isMobile && (
+                                    <span className="px-1 py-0.2 rounded text-[9px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                      Mobile
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
+                                    lead.tier === "Premium"
+                                      ? "bg-purple-100 text-purple-800 border border-purple-200"
+                                      : "bg-zinc-100 text-zinc-700 border border-zinc-200"
+                                  }`}
+                                >
+                                  {lead.tier}
+                                </span>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                {lead.is_claimed ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                    <CheckCircle2 className="w-3 h-3 text-emerald-600" />
+                                    <span>Claimed</span>
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                                    <Clock className="w-3 h-3 text-amber-600" />
+                                    <span>Pending</span>
                                   </span>
                                 )}
-                              </div>
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <span
-                                className={`px-2 py-0.5 rounded text-[10px] font-semibold ${
-                                  lead.tier === "Premium"
-                                    ? "bg-purple-100 text-purple-800 border border-purple-200"
-                                    : "bg-zinc-100 text-zinc-700 border border-zinc-200"
-                                }`}
-                              >
-                                {lead.tier}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-3 text-right text-zinc-400 font-mono text-[11px]">
-                              {lead.assigned_member_at
-                                ? new Date(lead.assigned_member_at).toISOString().substring(0, 10)
-                                : "Active"}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
+                              </td>
+                              <td className="py-2.5 px-3 text-zinc-400 font-mono text-[11px]">
+                                {lead.assigned_member_at
+                                  ? new Date(lead.assigned_member_at).toISOString().substring(0, 10)
+                                  : "Active"}
+                              </td>
+                              <td className="py-2.5 px-3 text-right">
+                                <button
+                                  onClick={() => handleOpenLeadDetail(lead.id)}
+                                  disabled={loadingLeadId === lead.id}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-zinc-900 hover:bg-zinc-800 text-white shadow-2xs transition-colors disabled:opacity-50"
+                                >
+                                  {loadingLeadId === lead.id ? (
+                                    <RefreshCw className="w-3 h-3 animate-spin" />
+                                  ) : (
+                                    <Eye className="w-3 h-3" />
+                                  )}
+                                  <span>View</span>
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                );
+              })()}
             </div>
 
             {/* Modal Footer */}
@@ -660,24 +817,37 @@ export const AdminManagerTrackingView: React.FC = () => {
               </p>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="pt-2 flex gap-2">
               <button
                 onClick={() => setAssigningMember(null)}
-                className="px-3.5 py-2 text-zinc-600 hover:text-zinc-900 text-xs font-medium transition-colors"
+                disabled={isUpdating}
+                className="flex-1 py-2 px-3 border border-zinc-200 text-zinc-700 rounded-lg text-xs font-semibold hover:bg-zinc-50 transition-colors"
               >
                 Cancel
               </button>
               <button
-                onClick={() => handleAssignMemberToManager(assigningMember.id, targetManagerId)}
+                onClick={() => {
+                  const val = targetManagerId === "unassigned" ? null : targetManagerId;
+                  handleAssignMemberToManager(assigningMember.id, val);
+                }}
                 disabled={isUpdating}
-                className="px-4 py-2 bg-purple-600 hover:bg-purple-500 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors disabled:opacity-50"
+                className="flex-1 py-2 px-3 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5"
               >
-                {isUpdating ? "Saving..." : "Save Assignment"}
+                {isUpdating ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <UserCheck className="w-3.5 h-3.5" />}
+                <span>Save Assignment</span>
               </button>
             </div>
           </div>
         </div>
       )}
+
+      {/* Full Lead Details Modal */}
+      <BusinessDetailModal
+        lead={detailLead}
+        isUsed={detailLead ? Boolean(detailLead.is_claimed) : false}
+        onClose={() => setDetailLead(null)}
+        onMarkAsUsed={() => {}}
+      />
     </div>
   );
 };

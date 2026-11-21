@@ -70,6 +70,8 @@ export interface Lead {
   assigned_member_id?: string | null;
   assigned_member_name?: string | null;
   assigned_member_at?: string | null;
+  is_claimed?: boolean;
+  claimed_at?: string | null;
 }
 
 export interface UserLeadAction {

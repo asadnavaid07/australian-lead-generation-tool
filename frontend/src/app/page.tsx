@@ -148,7 +148,14 @@ export default function Home() {
         businessName: targetLead.business_name,
         tier: targetLead.tier,
       }),
-    }).catch(console.error);
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data && data.success) {
+          loadDashboardData();
+        }
+      })
+      .catch(console.error);
 
     // 2. Deduct 1 from user's quota for that tier (if not admin and quota limits enabled)
     if (FEATURE_FLAGS.ENABLE_QUOTA_LIMITS && currentUser.role !== "admin") {
@@ -526,6 +533,19 @@ export default function Home() {
             userActions={userActions}
             notes={notes}
             onOpenEvidence={(lead) => setEvidenceLead(lead)}
+          />
+        )}
+
+        {/* Member: My Claimed Leads */}
+        {activeTab === "my-leads" && currentUser.role === "member" && (
+          <MyLeadsView
+            currentUser={currentUser}
+            leads={leads}
+            userActions={userActions}
+            notes={notes}
+            onUpdateStatus={handleUpdateStatus}
+            onSaveNote={handleSaveNote}
+            onDeleteNote={handleDeleteNote}
           />
         )}
 

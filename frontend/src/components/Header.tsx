@@ -10,6 +10,7 @@ import {
   User as UserIcon,
   Briefcase,
   Network,
+  CheckCircle2,
 } from "lucide-react";
 
 interface HeaderProps {
@@ -81,6 +82,18 @@ export const Header: React.FC<HeaderProps> = ({
                   </button>
 
                   <button
+                    onClick={() => onSelectTab("admin-audit")}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                      activeTab === "admin-audit"
+                        ? "bg-white text-zinc-900 shadow-sm"
+                        : "text-zinc-600 hover:text-zinc-900"
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5 text-zinc-500" />
+                    <span>Claimed Leads</span>
+                  </button>
+
+                  <button
                     onClick={() => onSelectTab("admin-users")}
                     className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
                       activeTab === "admin-users"
@@ -123,19 +136,33 @@ export const Header: React.FC<HeaderProps> = ({
                 </>
               )}
 
-              {/* Member: My Assigned Leads */}
+              {/* Member: My Assigned Leads & My Claimed Leads */}
               {!isAdmin && !isManager && (
-                <button
-                  onClick={() => onSelectTab("leads")}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
-                    activeTab === "leads"
-                      ? "bg-white text-zinc-900 shadow-sm"
-                      : "text-zinc-600 hover:text-zinc-900"
-                  }`}
-                >
-                  <Briefcase className="w-3.5 h-3.5 text-zinc-500" />
-                  <span>My Assigned Leads</span>
-                </button>
+                <>
+                  <button
+                    onClick={() => onSelectTab("leads")}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                      activeTab === "leads"
+                        ? "bg-white text-zinc-900 shadow-sm"
+                        : "text-zinc-600 hover:text-zinc-900"
+                    }`}
+                  >
+                    <Briefcase className="w-3.5 h-3.5 text-zinc-500" />
+                    <span>My Assigned Leads</span>
+                  </button>
+
+                  <button
+                    onClick={() => onSelectTab("my-leads")}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                      activeTab === "my-leads"
+                        ? "bg-white text-zinc-900 shadow-sm"
+                        : "text-zinc-600 hover:text-zinc-900"
+                    }`}
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5 text-zinc-500" />
+                    <span>My Claimed Leads</span>
+                  </button>
+                </>
               )}
             </nav>
           </div>
