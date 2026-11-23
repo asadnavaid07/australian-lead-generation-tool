@@ -73,9 +73,14 @@ export const MyLeadsView: React.FC<MyLeadsViewProps> = ({
       return {
         "Business Name": act.businessName,
         "Lead Tier": act.tier,
-        "Decision Maker": l?.founder_name || "General Office",
+        Trade: l?.trade || "",
+        Suburb: l?.suburb || "",
+        State: l?.state || "",
         Phone: l?.phone || "",
         Email: l?.email_published || "",
+        Website: l?.website || "",
+        ABN: l?.abn || "",
+        "Decision Maker": l?.founder_name || "General Office",
         "Outreach Status": act.outreachStatus,
         "Call Notes": act.notes,
         "Claimed Date": act.timestamp,
@@ -84,22 +89,25 @@ export const MyLeadsView: React.FC<MyLeadsViewProps> = ({
 
     if (rows.length === 0) return;
     const headers = Object.keys(rows[0]);
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      [
-        headers.join(","),
-        ...rows.map((r) => headers.map((h) => `"${(r as any)[h] || ""}"`).join(",")),
-      ].join("\n");
+    const escape = (val: any) => `"${String(val || "").replace(/"/g, '""')}"`;
 
-    const encodedUri = encodeURI(csvContent);
+    const lines = [
+      headers.map(escape).join(","),
+      ...rows.map((r) => headers.map((h) => escape((r as any)[h])).join(",")),
+    ];
+
+    const csvContent = "\uFEFF" + lines.join("\r\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = window.URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
+    link.href = url;
     link.setAttribute(
       "download",
-      `my_claimed_leads_${currentUser.name.split(" ")[0].toLowerCase()}.csv`
+      `my_claimed_leads_${currentUser.name.split(" ")[0].toLowerCase()}_${new Date().toISOString().substring(0, 10)}.csv`
     );
     document.body.appendChild(link);
     link.click();
+    window.URL.revokeObjectURL(url);
     document.body.removeChild(link);
   };
 

@@ -14,6 +14,8 @@ import {
   ExternalLink,
   Phone,
   CheckCircle2,
+  Download,
+  Loader2,
 } from "lucide-react";
 import { BusinessDetailModal } from "./BusinessDetailModal";
 import { LeadNotesModal } from "./LeadNotesModal";
@@ -107,6 +109,79 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
   // Modals
   const [modalLead, setModalLead] = useState<Lead | null>(null);
   const [noteModalLead, setNoteModalLead] = useState<Lead | null>(null);
+  const [isExportingAll, setIsExportingAll] = useState<boolean>(false);
+  const [isExportingRep, setIsExportingRep] = useState<boolean>(false);
+
+  // Export All Leads Assigned to this Manager
+  const handleExportAllManagerLeads = async () => {
+    setIsExportingAll(true);
+    try {
+      const params = new URLSearchParams();
+      params.set("managerId", currentManager.id);
+      params.set("userId", currentManager.id);
+
+      const res = await fetch(`/api/leads/export?${params.toString()}`);
+      if (!res.ok) throw new Error("Export failed");
+
+      const disposition = res.headers.get("Content-Disposition");
+      let filename = `AusLeads_Manager_${currentManager.name.replace(/[^a-zA-Z0-9]/g, "_")}_leads.csv`;
+      if (disposition && disposition.includes("filename=")) {
+        const match = disposition.match(/filename="?([^";]+)"?/);
+        if (match && match[1]) filename = match[1].trim();
+      }
+
+      const blob = await res.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      window.URL.revokeObjectURL(downloadUrl);
+      document.body.removeChild(link);
+    } catch (err) {
+      console.error("Manager leads export error:", err);
+      alert("Failed to export manager leads. Please try again.");
+    } finally {
+      setIsExportingAll(false);
+    }
+  };
+
+  // Export Leads Assigned to the Selected Rep
+  const handleExportRepLeads = async (repId: string, repName: string) => {
+    setIsExportingRep(true);
+    try {
+      const params = new URLSearchParams();
+      params.set("managerId", currentManager.id);
+      params.set("memberId", repId);
+      params.set("userId", currentManager.id);
+
+      const res = await fetch(`/api/leads/export?${params.toString()}`);
+      if (!res.ok) throw new Error("Export failed");
+
+      const disposition = res.headers.get("Content-Disposition");
+      let filename = `AusLeads_Rep_${repName.replace(/[^a-zA-Z0-9]/g, "_")}_leads.csv`;
+      if (disposition && disposition.includes("filename=")) {
+        const match = disposition.match(/filename="?([^";]+)"?/);
+        if (match && match[1]) filename = match[1].trim();
+      }
+
+      const blob = await res.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      window.URL.revokeObjectURL(downloadUrl);
+      document.body.removeChild(link);
+    } catch (err) {
+      console.error("Rep leads export error:", err);
+      alert("Failed to export representative leads. Please try again.");
+    } finally {
+      setIsExportingRep(false);
+    }
+  };
 
   // Filtered reps in sidebar based on search query
   const filteredReps = useMemo(() => {
@@ -194,7 +269,16 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              onClick={handleExportAllManagerLeads}
+              disabled={isExportingAll || managerLeads.length === 0}
+              className="px-3.5 py-2.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg text-xs font-semibold flex items-center gap-2 shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+              title="Download all leads assigned to your manager account in CSV format"
+            >
+              {isExportingAll ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+              <span>Export Portal Leads (CSV)</span>
+            </button>
             <div className="bg-zinc-50 rounded-lg px-4 py-2.5 text-center border border-zinc-200/80 min-w-[95px]">
               <div className="text-lg font-semibold text-zinc-900">{assignedReps.length}</div>
               <div className="text-[10px] text-zinc-500 uppercase font-medium mt-0.5">Assigned Reps</div>
@@ -478,6 +562,18 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
                     <MessageSquare className="w-3.5 h-3.5" />
                     <span>Notes Added ({userAddedNotes.length})</span>
                   </button>
+
+                  {userViewTab === "assigned-leads" && userAssignedLeads.length > 0 && selectedUser && (
+                    <button
+                      onClick={() => handleExportRepLeads(selectedUser.id, selectedUser.name)}
+                      disabled={isExportingRep}
+                      className="ml-auto px-2.5 py-1.5 bg-zinc-100 hover:bg-zinc-200 text-zinc-700 rounded-lg text-[11px] font-medium transition-colors flex items-center gap-1.5 border border-zinc-200/80 cursor-pointer"
+                      title={`Export all ${userAssignedLeads.length} leads assigned to ${selectedUser.name}`}
+                    >
+                      {isExportingRep ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                      <span>Export Rep Leads (CSV)</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* VIEW 0: LEADS GIVEN / ASSIGNED TO THIS MEMBER */}

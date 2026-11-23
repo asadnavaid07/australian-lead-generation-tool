@@ -25,6 +25,8 @@ import {
   ChevronsRight,
   Briefcase,
   Shield,
+  Download,
+  Loader2,
 } from "lucide-react";
 import { BusinessDetailModal } from "./BusinessDetailModal";
 import { LeadNotesModal } from "./LeadNotesModal";
@@ -130,6 +132,50 @@ export const LeadTable: React.FC<LeadTableProps> = ({
   // Pagination State
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+
+  // Export All Leads Available at Portal to CSV (Role-Enforced)
+  const handleExportCSV = async () => {
+    setIsExporting(true);
+    try {
+      const params = new URLSearchParams();
+      if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
+      if (selectedTrade !== "all") params.set("trade", selectedTrade);
+      if (selectedTier !== "all") params.set("tier", selectedTier);
+      if (selectedPhoneType !== "all") params.set("phoneType", selectedPhoneType);
+      if (onlyFounders) params.set("onlyFounders", "true");
+      if (isAdmin && selectedAssignedFilter !== "all") params.set("assigned", selectedAssignedFilter);
+      if (isManager && selectedMemberFilter !== "all") params.set("memberAssigned", selectedMemberFilter);
+      if (currentUser?.id) params.set("userId", currentUser.id);
+
+      const res = await fetch(`/api/leads/export?${params.toString()}`);
+      if (!res.ok) {
+        throw new Error(`Export failed with HTTP ${res.status}`);
+      }
+
+      const disposition = res.headers.get("Content-Disposition");
+      let filename = `AusLeads_${currentUser.role}_leads.csv`;
+      if (disposition && disposition.includes("filename=")) {
+        const match = disposition.match(/filename="?([^";]+)"?/);
+        if (match && match[1]) filename = match[1].trim();
+      }
+
+      const blob = await res.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = downloadUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      window.URL.revokeObjectURL(downloadUrl);
+      document.body.removeChild(link);
+    } catch (err) {
+      console.error("Export leads error:", err);
+      alert("Failed to export leads. Please check your connection and try again.");
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   // Debounce search input by 300ms
   React.useEffect(() => {
@@ -411,6 +457,15 @@ export const LeadTable: React.FC<LeadTableProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={handleExportCSV}
+              disabled={isExporting || totalCount === 0}
+              className="px-3.5 py-1.5 bg-white hover:bg-purple-50 text-purple-700 rounded-lg text-xs font-semibold flex items-center gap-1.5 border border-purple-200 shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+              title="Export all leads assigned to you in CSV format"
+            >
+              {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin text-purple-600" /> : <Download className="w-3.5 h-3.5 text-purple-600" />}
+              <span>Export CSV</span>
+            </button>
             <span className="text-xs font-semibold text-purple-900 bg-white px-3 py-1.5 rounded-lg border border-purple-200 shadow-xs">
               {totalCount.toLocaleString()} Leads Assigned
             </span>
@@ -440,6 +495,15 @@ export const LeadTable: React.FC<LeadTableProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={handleExportCSV}
+              disabled={isExporting || totalCount === 0}
+              className="px-3.5 py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 rounded-lg text-xs font-semibold flex items-center gap-1.5 border border-emerald-200 shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
+              title="Export all leads allocated to you in CSV format"
+            >
+              {isExporting ? <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" /> : <Download className="w-3.5 h-3.5 text-emerald-600" />}
+              <span>Export CSV</span>
+            </button>
             <span className="text-xs font-semibold text-emerald-900 bg-white px-3 py-1.5 rounded-lg border border-emerald-200 shadow-xs">
               {totalCount.toLocaleString()} Leads Assigned
             </span>
@@ -632,6 +696,21 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                 <LayoutGrid className="w-3.5 h-3.5" />
               </button>
             </div>
+
+            {/* Universal Export CSV Button (Admin, Manager, Member) */}
+            <button
+              onClick={handleExportCSV}
+              disabled={isExporting || totalCount === 0}
+              className="px-3 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-lg text-xs font-medium flex items-center gap-1.5 shadow-xs transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+              title={`Download all ${totalCount.toLocaleString()} leads available at your portal in CSV format`}
+            >
+              {isExporting ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-zinc-300" />
+              ) : (
+                <Download className="w-3.5 h-3.5 text-zinc-300" />
+              )}
+              <span>Export CSV ({totalCount.toLocaleString()})</span>
+            </button>
           </div>
         </div>
 
