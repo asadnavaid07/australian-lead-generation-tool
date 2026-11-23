@@ -172,6 +172,16 @@ class SerperLeadHarvester:
         logger.info(f"Total deduplicated completed search markets: {len(queries)}")
         return queries
 
+    def get_today_queries_count(self) -> int:
+        """Counts how many Serper queries were completed today in UTC from Neon DB."""
+        try:
+            rows = self.execute_sql("SELECT COUNT(*) FROM completed_serper_queries WHERE completed_at >= CURRENT_DATE;")
+            if rows and len(rows) > 0 and rows[0][0] is not None:
+                return int(rows[0][0])
+        except Exception as e:
+            logger.debug(f"Could not fetch today's query count from DB: {e}")
+        return self.session_queries_count
+
     def _save_completed_query(self, query: str, places_count: int = 0):
         self.completed_queries.add(query)
         # 1. Save to local JSON
@@ -872,31 +882,39 @@ class SerperLeadHarvester:
                     if query in self.completed_queries:
                         continue  # Do not waste API credits on already harvested markets!
 
-                    # Safety Credit Cap Check (prevents runaway credit burn)
-                    max_queries_str = os.getenv("SERPER_MAX_QUERIES", "0").strip()
+                    # Safety Daily Quota Check (prevents runaway credit burn and enforces daily cap)
+                    max_queries_str = os.getenv("SERPER_DAILY_MAX_QUERIES") or os.getenv("SERPER_MAX_QUERIES", "0")
                     try:
-                        max_queries = int(max_queries_str)
-                    except ValueError:
+                        max_queries = int(max_queries_str.strip())
+                    except (ValueError, AttributeError):
                         max_queries = 0
 
-                    if max_queries > 0 and self.session_queries_count >= max_queries:
-                        logger.info("=" * 80)
-                        logger.info(f"  [CREDIT SAFETY CAP REACHED] Harvested {self.session_queries_count}/{max_queries} queries in this run.")
-                        logger.info("  Pausing harvester safely to prevent credit overrun.")
-                        logger.info("  To increase or remove limit, update SERPER_MAX_QUERIES in .env.")
-                        logger.info("=" * 80)
-                        while True:
-                            load_dotenv(override=True)
-                            try:
-                                new_max = int(os.getenv("SERPER_MAX_QUERIES", "0").strip() or 0)
-                            except ValueError:
-                                new_max = 0
-                            if new_max == 0 or new_max > self.session_queries_count:
-                                logger.info(f"[RESUMING] SERPER_MAX_QUERIES updated to {new_max}. Resuming harvester...")
-                                break
-                            time.sleep(30)
+                    if max_queries > 0:
+                        today_count = self.get_today_queries_count()
+                        if today_count >= max_queries:
+                            logger.info("=" * 80)
+                            logger.info(f"  [DAILY CREDIT CAP REACHED] Harvested {today_count}/{max_queries} Serper queries today.")
+                            logger.info("  Harvester entering daily standby until next calendar day (midnight UTC).")
+                            logger.info("  NOTE: Background Enrichment Worker continues 24/7 crawling websites with 0 Serper credits!")
+                            logger.info("  To increase limit immediately, update SERPER_MAX_QUERIES in .env.")
+                            logger.info("=" * 80)
+                            while True:
+                                load_dotenv(override=True)
+                                try:
+                                    env_val = os.getenv("SERPER_DAILY_MAX_QUERIES") or os.getenv("SERPER_MAX_QUERIES", "0")
+                                    new_max = int(env_val.strip() or 0)
+                                except (ValueError, AttributeError):
+                                    new_max = 0
+                                
+                                # Check if calendar day rolled over or limit increased
+                                current_today_count = self.get_today_queries_count()
+                                if new_max == 0 or current_today_count < new_max:
+                                    logger.info(f"[RESUMING] Quota available ({current_today_count}/{new_max if new_max > 0 else 'unlimited'}). Resuming harvester...")
+                                    break
+                                time.sleep(30)
 
-                    cap_info = f" [Cap: {self.session_queries_count + 1}/{max_queries}]" if max_queries > 0 else ""
+                    today_so_far = self.get_today_queries_count()
+                    cap_info = f" [Today's Cap: {today_so_far + 1}/{max_queries}]" if max_queries > 0 else ""
                     logger.info(f"Fetching Google Places{cap_info}: {trade} in {city}, {state}...")
                     places = self.query_google_places(trade=trade, city=city, state=state)
                     while places is None:
