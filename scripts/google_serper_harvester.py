@@ -139,24 +139,61 @@ class SerperLeadHarvester:
         self._load_existing_keys()
         self.last_alert_time: float = 0.0
         self.alert_active: bool = False
+        self.session_queries_count: int = 0
 
     def _load_completed_queries(self) -> Set[str]:
+        queries = set()
+        # 1. Load from Neon DB (cross-machine persistence)
+        try:
+            self.execute_sql("""
+                CREATE TABLE IF NOT EXISTS completed_serper_queries (
+                    query TEXT PRIMARY KEY,
+                    completed_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+                    places_count INT DEFAULT 0
+                );
+            """)
+            rows = self.execute_sql("SELECT query FROM completed_serper_queries;")
+            for r in rows:
+                if r[0]:
+                    queries.add(r[0])
+            logger.info(f"Loaded {len(queries)} completed market queries from Neon PostgreSQL.")
+        except Exception as e:
+            logger.warning(f"Could not load completed queries from Neon DB: {e}")
+
+        # 2. Also merge with local JSON cache
         if COMPLETED_QUERIES_FILE.exists():
             try:
                 with open(COMPLETED_QUERIES_FILE, "r", encoding="utf-8") as f:
-                    return set(json.load(f))
+                    local_queries = set(json.load(f))
+                    queries.update(local_queries)
             except Exception:
                 pass
-        return set()
 
-    def _save_completed_query(self, query: str):
+        logger.info(f"Total deduplicated completed search markets: {len(queries)}")
+        return queries
+
+    def _save_completed_query(self, query: str, places_count: int = 0):
         self.completed_queries.add(query)
+        # 1. Save to local JSON
         try:
             COMPLETED_QUERIES_FILE.parent.mkdir(parents=True, exist_ok=True)
             with open(COMPLETED_QUERIES_FILE, "w", encoding="utf-8") as f:
                 json.dump(list(self.completed_queries), f)
         except Exception:
             pass
+
+        # 2. Save to Neon DB
+        try:
+            q_escaped = query.replace("'", "''")
+            self.execute_sql(f"""
+                INSERT INTO completed_serper_queries (query, places_count)
+                VALUES ('{q_escaped}', {places_count})
+                ON CONFLICT (query) DO UPDATE SET
+                    completed_at = CURRENT_TIMESTAMP,
+                    places_count = EXCLUDED.places_count;
+            """)
+        except Exception as e:
+            logger.debug(f"Failed to record completed query in DB: {e}")
 
     def execute_sql(self, sql: str, retries: int = 5, delay: float = 2.0):
         for attempt in range(retries):
@@ -356,7 +393,7 @@ class SerperLeadHarvester:
     def get_api_keys(self) -> List[str]:
         load_dotenv(override=True)
         raw_keys = os.getenv("SERPER_API_KEYS") or os.getenv("SERPER_API_KEY") or ""
-        keys = [k.strip() for k in re.split(r'[,;\n]', raw_keys) if k.strip()]
+        keys = [k.strip("'\"\r\n ") for k in re.split(r'[,;\n]', raw_keys) if k.strip("'\"\r\n ")]
         return keys
 
     def query_google_places(self, trade: str, city: str, state: str) -> Optional[List[Dict[str, Any]]]:
@@ -382,11 +419,16 @@ class SerperLeadHarvester:
                 r = httpx.post(SERPER_MAPS_URL, headers=headers, content=payload, timeout=12)
                 if r.status_code == 200:
                     data = r.json()
-                    self._save_completed_query(query)
+                    places = data.get("places", [])
+                    self._save_completed_query(query, places_count=len(places))
+                    self.session_queries_count += 1
                     self.notify_credits_restored()
-                    return data.get("places", [])
-                elif r.status_code == 400 and "Not enough credits" in r.text:
-                    logger.warning(f"[CREDITS EXHAUSTED] Key #{key_idx+1} ({key[:8]}...) has 0 credits. Rotating to next key...")
+                    return places
+                elif r.status_code == 400 and "not enough credits" in r.text.lower():
+                    logger.warning(f"[CREDITS EXHAUSTED] Key #{key_idx+1} ({key[:6]}...{key[-4:]}) has 0 credits. Rotating to next key...")
+                    continue
+                elif r.status_code in (401, 403) or "unauthorized" in r.text.lower() or "invalid api key" in r.text.lower():
+                    logger.error(f"[INVALID KEY] Key #{key_idx+1} ({key[:6]}...) is invalid or unauthorized: {r.text[:200]}")
                     continue
                 else:
                     logger.warning(f"Serper API Maps returned HTTP {r.status_code} on key #{key_idx+1}: {r.text[:200]}")
@@ -830,7 +872,32 @@ class SerperLeadHarvester:
                     if query in self.completed_queries:
                         continue  # Do not waste API credits on already harvested markets!
 
-                    logger.info(f"Fetching Google Places: {trade} in {city}, {state}...")
+                    # Safety Credit Cap Check (prevents runaway credit burn)
+                    max_queries_str = os.getenv("SERPER_MAX_QUERIES", "0").strip()
+                    try:
+                        max_queries = int(max_queries_str)
+                    except ValueError:
+                        max_queries = 0
+
+                    if max_queries > 0 and self.session_queries_count >= max_queries:
+                        logger.info("=" * 80)
+                        logger.info(f"  [CREDIT SAFETY CAP REACHED] Harvested {self.session_queries_count}/{max_queries} queries in this run.")
+                        logger.info("  Pausing harvester safely to prevent credit overrun.")
+                        logger.info("  To increase or remove limit, update SERPER_MAX_QUERIES in .env.")
+                        logger.info("=" * 80)
+                        while True:
+                            load_dotenv(override=True)
+                            try:
+                                new_max = int(os.getenv("SERPER_MAX_QUERIES", "0").strip() or 0)
+                            except ValueError:
+                                new_max = 0
+                            if new_max == 0 or new_max > self.session_queries_count:
+                                logger.info(f"[RESUMING] SERPER_MAX_QUERIES updated to {new_max}. Resuming harvester...")
+                                break
+                            time.sleep(30)
+
+                    cap_info = f" [Cap: {self.session_queries_count + 1}/{max_queries}]" if max_queries > 0 else ""
+                    logger.info(f"Fetching Google Places{cap_info}: {trade} in {city}, {state}...")
                     places = self.query_google_places(trade=trade, city=city, state=state)
                     while places is None:
                         # None indicates all keys exhausted or missing
@@ -845,16 +912,19 @@ class SerperLeadHarvester:
                     
                     time.sleep(1.0)  # Serper API rate spacing
 
-                    # Also harvest Facebook snippets for trades & sole traders in this hub
-                    fb_tag = f'fb:facebook "{trade}" "{city}" "{state}"'
-                    if fb_tag not in self.completed_queries:
-                        logger.info(f"Fetching Facebook Snippets: {trade} in {city}, {state}...")
-                        fb_items = self.query_facebook_snippets(trade=trade, city=city, state=state)
-                        if fb_items:
-                            logger.info(f"-> Serper returned {len(fb_items)} Facebook snippets for {trade} in {city}.")
-                            for item in fb_items:
-                                self.harvest_facebook_snippet(item, trade=trade, default_city=city, default_state=state)
-                        time.sleep(1.0)
+                    # Facebook snippets: disabled by default to save 50% of Serper credits!
+                    # Enable only if ENABLE_FACEBOOK_SNIPPETS=true in .env
+                    enable_fb = os.getenv("ENABLE_FACEBOOK_SNIPPETS", "false").lower() == "true"
+                    if enable_fb:
+                        fb_tag = f'fb:facebook "{trade}" "{city}" "{state}"'
+                        if fb_tag not in self.completed_queries:
+                            logger.info(f"Fetching Facebook Snippets: {trade} in {city}, {state}...")
+                            fb_items = self.query_facebook_snippets(trade=trade, city=city, state=state)
+                            if fb_items:
+                                logger.info(f"-> Serper returned {len(fb_items)} Facebook snippets for {trade} in {city}.")
+                                for item in fb_items:
+                                    self.harvest_facebook_snippet(item, trade=trade, default_city=city, default_state=state)
+                            time.sleep(1.0)
             
             logger.info("Sweep completed. Pausing 60 seconds before next pass...")
             time.sleep(60)
