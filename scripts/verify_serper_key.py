@@ -23,7 +23,10 @@ load_dotenv(override=True)
 import httpx
 
 def verify_serper():
-    raw_keys = os.getenv("SERPER_API_KEYS") or os.getenv("SERPER_API_KEY") or ""
+    # Prioritize SERPER_API_KEY if defined and non-empty
+    single_key = (os.getenv("SERPER_API_KEY") or "").strip()
+    multi_keys = (os.getenv("SERPER_API_KEYS") or "").strip()
+    raw_keys = single_key if single_key else multi_keys
     keys = [k.strip("'\"\r\n ") for k in re.split(r'[,;\n]', raw_keys) if k.strip("'\"\r\n ")]
 
     print("=" * 70)

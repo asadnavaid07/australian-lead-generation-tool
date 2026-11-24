@@ -402,7 +402,10 @@ class SerperLeadHarvester:
 
     def get_api_keys(self) -> List[str]:
         load_dotenv(override=True)
-        raw_keys = os.getenv("SERPER_API_KEYS") or os.getenv("SERPER_API_KEY") or ""
+        # Prioritize SERPER_API_KEY if defined and non-empty
+        single_key = (os.getenv("SERPER_API_KEY") or "").strip()
+        multi_keys = (os.getenv("SERPER_API_KEYS") or "").strip()
+        raw_keys = single_key if single_key else multi_keys
         keys = [k.strip("'\"\r\n ") for k in re.split(r'[,;\n]', raw_keys) if k.strip("'\"\r\n ")]
         return keys
 
