@@ -44,7 +44,11 @@ from scripts.australian_taxonomy import EXPANDED_TRADES, EXPANDED_LOCATIONS
 
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=[
+        logging.StreamHandler(sys.stdout),
+        logging.FileHandler("supervisor.log", encoding="utf-8", mode="a"),
+    ],
 )
 logger = logging.getLogger("SerperGoogleHarvester")
 

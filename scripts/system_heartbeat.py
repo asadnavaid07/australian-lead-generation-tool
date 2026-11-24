@@ -20,7 +20,11 @@ if sys.stdout.encoding != 'utf-8':
 
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] [Heartbeat] %(message)s"
+    format="%(asctime)s [%(levelname)s] [Heartbeat] %(message)s",
+    handlers=[
+        logging.StreamHandler(sys.stdout),
+        logging.FileHandler("supervisor.log", encoding="utf-8", mode="a"),
+    ],
 )
 logger = logging.getLogger("Heartbeat")
 

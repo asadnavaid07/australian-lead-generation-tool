@@ -15,7 +15,11 @@ load_dotenv()
 
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] [Supervisor] %(message)s"
+    format="%(asctime)s [%(levelname)s] [Supervisor] %(message)s",
+    handlers=[
+        logging.StreamHandler(sys.stdout),
+        logging.FileHandler("supervisor.log", encoding="utf-8", mode="a"),
+    ],
 )
 logger = logging.getLogger("Supervisor")
 

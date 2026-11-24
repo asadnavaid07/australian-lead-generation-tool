@@ -22,7 +22,7 @@ from socketserver import ThreadingMixIn
 # Default settings
 DEFAULT_PORT = 8080
 DEFAULT_TOKEN = os.getenv("LOG_SERVER_TOKEN", "ausleads2026")
-DEFAULT_LOG_FILE = "mass_lead_gen.log"
+DEFAULT_LOG_FILE = "supervisor.log"
 
 ALLOWED_LOG_FILES = [
     "mass_lead_gen.log",
