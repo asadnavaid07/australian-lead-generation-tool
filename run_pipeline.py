@@ -344,11 +344,22 @@ def run_pipeline(
         futures = [executor.submit(_founder_worker, lead) for lead in needs_extraction]
         for f in as_completed(futures):
             lead, founder_res = f.result()
-            if founder_res:
+            if isinstance(founder_res, list):
+                founder_res = founder_res[0] if founder_res else None
+            if founder_res and isinstance(founder_res, dict):
                 lead["founder_name"] = founder_res["founder_name"]
-                lead["founder_role"] = founder_res["founder_role"]
-                lead["founder_source_url"] = founder_res["founder_source_url"]
-                lead.setdefault("evidence", []).append(founder_res["evidence"])
+                lead["founder_role"] = founder_res.get("founder_role")
+                lead["founder_source_url"] = founder_res.get("founder_source_url")
+                if founder_res.get("evidence_quote"):
+                    lead["evidence_quote"] = founder_res["evidence_quote"]
+                ev_record = founder_res.get("evidence") or {
+                    "field": "founder_name",
+                    "value": founder_res["founder_name"],
+                    "source_name": founder_res.get("source", "website_founder_extract"),
+                    "source_url": founder_res.get("founder_source_url", ""),
+                    "confidence": 0.9,
+                }
+                lead.setdefault("evidence", []).append(ev_record)
                 founders_found += 1
 
     print(f"  ✓ Verified human founders/owners for {founders_found} businesses with proof quotes.", flush=True)
@@ -568,9 +579,14 @@ def run_pipeline(
     print(f"Target Trade & State:           {trade.upper()}, {state.upper()}")
     print(f"Raw Discovered Businesses:      {len(raw_discovered)}")
     print(f"Unique Golden Leads:            {total}")
-    print(f"Premium Leads (Score >= 70):    {tier_counts['Premium']} ({round(tier_counts['Premium']/total*100, 1)}%)")
-    print(f"Standard Leads (Score 45-69):   {tier_counts['Standard']} ({round(tier_counts['Standard']/total*100, 1)}%)")
-    print(f"Low Leads (Score < 45):         {tier_counts['Low']} ({round(tier_counts['Low']/total*100, 1)}%)")
+    prem_a = tier_counts.get('Premium A', 0)
+    prem_b = tier_counts.get('Premium B', 0)
+    std_cnt = tier_counts.get('Standard', 0)
+    low_cnt = tier_counts.get('Low', 0)
+    print(f"Premium A (Mobile + Owner):     {prem_a} ({round(prem_a/total*100, 1) if total else 0.0}%)")
+    print(f"Premium B (Mobile Only):        {prem_b} ({round(prem_b/total*100, 1) if total else 0.0}%)")
+    print(f"Standard (Email/Web):           {std_cnt} ({round(std_cnt/total*100, 1) if total else 0.0}%)")
+    print(f"Low Leads:                      {low_cnt} ({round(low_cnt/total*100, 1) if total else 0.0}%)")
     print(f"Suppressed Records at Export:   {export_res['suppressed_count']}")
 
     print("\n📈 Field-Level Fill Rates (Strictly Verified, No Mocking):")

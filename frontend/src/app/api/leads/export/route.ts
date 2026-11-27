@@ -5,12 +5,138 @@ import { MOCK_LEADS, MOCK_USERS } from "@/data/mockData";
 
 export const dynamic = "force-dynamic";
 
+const EXPORT_HEADERS = [
+  "Company Name",
+  "Contact Name",
+  "Role",
+  "Company Size",
+  "Website",
+  "Email",
+  "Phone",
+  "Address",
+  "Industry",
+  "Timezone",
+];
+
+const TRADE_TO_INDUSTRY: Record<string, string> = {
+  plumber: "Plumbing",
+  plumbing: "Plumbing",
+  electrician: "Electrical",
+  electrical: "Electrical",
+  landscaper: "Landscaping",
+  landscaping: "Landscaping",
+  builder: "Building & Construction",
+  carpenter: "Carpentry",
+  roofer: "Roofing",
+  painter: "Painting",
+  mechanic: "Automotive",
+  locksmith: "Locksmith",
+  solar: "Solar",
+  dentist: "Dental",
+  physiotherapist: "Physiotherapy",
+  optometrist: "Optometry",
+  accountant: "Accounting",
+  lawyer: "Legal",
+  real_estate: "Real Estate",
+  cleaner: "Cleaning",
+  tiler: "Tiling",
+  plasterer: "Plastering",
+  concreter: "Concreting",
+  hvac: "HVAC & Air Conditioning",
+};
+
+const STATE_TO_IANA_TZ: Record<string, string> = {
+  NSW: "Australia/Sydney",
+  ACT: "Australia/Sydney",
+  VIC: "Australia/Melbourne",
+  TAS: "Australia/Hobart",
+  QLD: "Australia/Brisbane",
+  SA: "Australia/Adelaide",
+  NT: "Australia/Darwin",
+  WA: "Australia/Perth",
+};
+
+function formatIndustry(trade?: string | null): string {
+  if (!trade) return "";
+  const key = trade.trim().toLowerCase();
+  if (TRADE_TO_INDUSTRY[key]) return TRADE_TO_INDUSTRY[key];
+  return key
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function getAuTimezone(state?: string | null): string {
+  if (!state) return "";
+  const st = state.trim().toUpperCase();
+  const iana = STATE_TO_IANA_TZ[st];
+  if (!iana) return "";
+  try {
+    const parts = new Intl.DateTimeFormat("en-AU", {
+      timeZone: iana,
+      timeZoneName: "short",
+    }).formatToParts(new Date());
+    const tzName = parts.find((p) => p.type === "timeZoneName")?.value || "";
+    if (["AEDT", "AEST", "ACDT", "ACST", "AWST"].includes(tzName)) {
+      return tzName;
+    }
+  } catch {
+    // Fallback below
+  }
+  const month = new Date().getUTCMonth() + 1;
+  const inDst = month >= 10 || month <= 3;
+  if (["NSW", "ACT", "VIC", "TAS"].includes(st)) return inDst ? "AEDT" : "AEST";
+  if (st === "SA") return inDst ? "ACDT" : "ACST";
+  if (st === "QLD") return "AEST";
+  if (st === "NT") return "ACST";
+  if (st === "WA") return "AWST";
+  return "";
+}
+
+function formatAuAddress(
+  address?: string | null,
+  suburb?: string | null,
+  state?: string | null,
+  postcode?: string | null
+): string {
+  const addr = (address || "").trim();
+  const sub = (suburb || "").trim();
+  const st = (state || "").trim().toUpperCase();
+  const pc = (postcode || "").trim();
+  const locality = [sub, st, pc].filter(Boolean).join(" ").trim();
+  if (addr && locality) {
+    const addrLower = addr.toLowerCase();
+    if ((sub && addrLower.includes(sub.toLowerCase())) || (pc && addr.includes(pc))) {
+      return addr;
+    }
+    return `${addr}, ${locality}`;
+  }
+  return addr || locality;
+}
+
+function formatWebsite(website?: string | null): string {
+  const raw = (website || "").trim();
+  if (!raw || ["#", "-", "none", "null", "n/a"].includes(raw.toLowerCase())) {
+    return "NO WEBSITE";
+  }
+  if (raw.toUpperCase() === "NO WEBSITE") {
+    return "NO WEBSITE";
+  }
+  const cleaned = raw
+    .replace(/^https?:\/\//i, "")
+    .replace(/^www\./i, "")
+    .split("/")[0]
+    .trim();
+  return cleaned || "NO WEBSITE";
+}
+
 function escapeCSV(val: any): string {
-  if (val === null || val === undefined) return '""';
-  if (typeof val === "boolean") return val ? '"Yes"' : '"No"';
-  if (val instanceof Date) return `"${val.toISOString().substring(0, 10)}"`;
-  const str = String(val).replace(/"/g, '""');
-  return `"${str}"`;
+  if (val === null || val === undefined) return "";
+  const str = String(val).trim();
+  if (!str) return "";
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
 }
 
 export async function GET(request: Request) {
@@ -206,69 +332,22 @@ export async function GET(request: Request) {
 
     const rows = await prisma.$queryRawUnsafe<any[]>(querySql, ...params);
 
-    // 5. Build CSV Rows
-    const headers = [
-      "Lead ID",
-      "Business Name",
-      "Trading Name",
-      "Trade / Category",
-      "Quality Tier",
-      "Lead Score",
-      "Phone Number",
-      "Is Mobile",
-      "Email Address",
-      "Email Status",
-      "Website",
-      "Website Live",
-      "Street Address",
-      "Suburb",
-      "State",
-      "Postcode",
-      "ABN",
-      "ABN Status",
-      "Entity Type",
-      "Decision Maker / Owner",
-      "Owner Role",
-      "Owner Verified",
-      "Licence Number",
-      "Licence Status",
-      "Assigned Manager",
-      "Assigned Member",
-      "Discovery Date",
-    ];
-
+    // 5. Build CSV Rows (Standardized 10-Column Format)
     const csvLines: string[] = [];
-    csvLines.push(headers.map((h) => `"${h}"`).join(","));
+    csvLines.push(EXPORT_HEADERS.join(","));
 
     for (const r of rows) {
       const line = [
-        escapeCSV(r.id),
-        escapeCSV(r.business_name),
-        escapeCSV(r.trading_name),
-        escapeCSV(r.trade),
-        escapeCSV(r.tier),
-        escapeCSV(r.score),
-        escapeCSV(r.phone_e164),
-        escapeCSV(r.has_mobile),
-        escapeCSV(r.email_published),
-        escapeCSV(r.email_status),
-        escapeCSV(r.website),
-        escapeCSV(r.website_live),
-        escapeCSV(r.address),
-        escapeCSV(r.suburb),
-        escapeCSV(r.state),
-        escapeCSV(r.postcode),
-        escapeCSV(r.abn),
-        escapeCSV(r.abn_status),
-        escapeCSV(r.entity_type),
+        escapeCSV(r.business_name || r.trading_name),
         escapeCSV(r.owner_name_full || r.owner_display_name),
         escapeCSV(r.owner_role),
-        escapeCSV(r.owner_verified),
-        escapeCSV(r.licence_claimed),
-        escapeCSV(r.licence_status),
-        escapeCSV(r.assigned_manager_name),
-        escapeCSV(r.assigned_member_name),
-        escapeCSV(r.created_at),
+        escapeCSV(r.company_size || ""),
+        escapeCSV(formatWebsite(r.website)),
+        escapeCSV(r.email_published),
+        escapeCSV(r.phone_e164),
+        escapeCSV(formatAuAddress(r.address, r.suburb, r.state, r.postcode)),
+        escapeCSV(formatIndustry(r.trade)),
+        escapeCSV(getAuTimezone(r.state)),
       ];
       csvLines.push(line.join(","));
     }
@@ -320,34 +399,19 @@ function generateMockCSVResponse(
     fileName = `AusLeads_Admin_All_Leads_${dateStr}.csv`;
   }
 
-  const headers = [
-    "Lead ID",
-    "Business Name",
-    "Trade",
-    "Quality Tier",
-    "Phone",
-    "Email",
-    "Website",
-    "Suburb",
-    "State",
-    "ABN",
-    "Decision Maker",
-  ];
-
-  const lines = [headers.map((h) => `"${h}"`).join(",")];
+  const lines = [EXPORT_HEADERS.join(",")];
   for (const l of MOCK_LEADS) {
     lines.push([
-      escapeCSV(l.id),
       escapeCSV(l.business_name),
-      escapeCSV(l.trade),
-      escapeCSV(l.tier),
-      escapeCSV(l.phone),
-      escapeCSV(l.email_published),
-      escapeCSV(l.website),
-      escapeCSV(l.suburb),
-      escapeCSV(l.state),
-      escapeCSV(l.abn),
       escapeCSV(l.founder_name),
+      escapeCSV(l.founder_role),
+      escapeCSV(""),
+      escapeCSV(formatWebsite(l.website)),
+      escapeCSV(l.email_published),
+      escapeCSV(l.phone),
+      escapeCSV(formatAuAddress(l.address, l.suburb, l.state, l.postcode)),
+      escapeCSV(formatIndustry(l.trade)),
+      escapeCSV(getAuTimezone(l.state)),
     ].join(","));
   }
 

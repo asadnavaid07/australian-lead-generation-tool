@@ -10,6 +10,9 @@ import streamlit.components.v1 as components
 import pg8000.native
 from dotenv import load_dotenv
 
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from app.export import format_lead_export_row, EXPORT_COLUMNS
+
 load_dotenv()
 
 st.set_page_config(
@@ -162,11 +165,14 @@ def fetch_leads_feed(filter_mode: str = "enriched", page: int = 1, page_size: in
                 b.has_mobile,
                 b.email_published,
                 b.owner_display_name,
+                b.owner_role,
                 b.owner_verified,
                 b.abn,
                 b.trade,
+                b.address,
                 b.state,
                 b.suburb,
+                b.postcode,
                 b.tier,
                 b.score,
                 b.source_names::text as all_sources,
@@ -178,8 +184,8 @@ def fetch_leads_feed(filter_mode: str = "enriched", page: int = 1, page_size: in
         """)
         cols = [
             "id", "business_name", "lead_stage", "trust_level", "phone", "has_mobile",
-            "email", "owner", "owner_verified", "abn", "trade", "state", "suburb",
-            "tier", "score", "all_sources", "website"
+            "email", "owner", "owner_role", "owner_verified", "abn", "trade", "address",
+            "state", "suburb", "postcode", "tier", "score", "all_sources", "website"
         ]
         return pd.DataFrame([dict(zip(cols, r)) for r in rows]), total_count
     finally:
@@ -344,10 +350,14 @@ with p_col3:
             st.rerun()
 
 if not df_feed.empty:
-    # CSV Export Button with all source provenance
-    csv_bytes = df_feed.to_csv(index=False).encode('utf-8')
+    # CSV Export Button (Standardized 9-Column Format)
+    export_df = pd.DataFrame(
+        [format_lead_export_row(row.to_dict()) for _, row in df_feed.iterrows()],
+        columns=EXPORT_COLUMNS,
+    )
+    csv_bytes = export_df.to_csv(index=False, encoding="utf-8-sig").encode("utf-8-sig")
     st.download_button(
-        label="📥 Export Current Feed to CSV (with Source Provenance)",
+        label="📥 Export Current Feed to CSV",
         data=csv_bytes,
         file_name=f"ausleads_export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
         mime="text/csv",

@@ -1,14 +1,179 @@
 import os
 import re
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Dict, Any, Set, Tuple, Optional
+from zoneinfo import ZoneInfo
 import pandas as pd
 from app.resolve.entity_match import extract_domain
 from app.enrich.contact_extract import normalize_au_phone
 
 logger = logging.getLogger(__name__)
+
+EXPORT_COLUMNS = [
+    "Company Name",
+    "Contact Name",
+    "Role",
+    "Company Size",
+    "Website",
+    "Email",
+    "Phone",
+    "Address",
+    "Industry",
+    "Timezone",
+]
+
+TRADE_TO_INDUSTRY: Dict[str, str] = {
+    "plumber": "Plumbing",
+    "plumbing": "Plumbing",
+    "electrician": "Electrical",
+    "electrical": "Electrical",
+    "landscaper": "Landscaping",
+    "landscaping": "Landscaping",
+    "builder": "Building & Construction",
+    "carpenter": "Carpentry",
+    "roofer": "Roofing",
+    "painter": "Painting",
+    "mechanic": "Automotive",
+    "locksmith": "Locksmith",
+    "solar": "Solar",
+    "dentist": "Dental",
+    "physiotherapist": "Physiotherapy",
+    "optometrist": "Optometry",
+    "accountant": "Accounting",
+    "lawyer": "Legal",
+    "real_estate": "Real Estate",
+    "cleaner": "Cleaning",
+    "tiler": "Tiling",
+    "plasterer": "Plastering",
+    "concreter": "Concreting",
+    "hvac": "HVAC & Air Conditioning",
+}
+
+STATE_TO_IANA_TZ: Dict[str, str] = {
+    "NSW": "Australia/Sydney",
+    "ACT": "Australia/Sydney",
+    "VIC": "Australia/Melbourne",
+    "TAS": "Australia/Hobart",
+    "QLD": "Australia/Brisbane",
+    "SA": "Australia/Adelaide",
+    "NT": "Australia/Darwin",
+    "WA": "Australia/Perth",
+}
+
+
+def format_industry(trade: Optional[str]) -> str:
+    if not trade:
+        return ""
+    key = trade.strip().lower()
+    if key in TRADE_TO_INDUSTRY:
+        return TRADE_TO_INDUSTRY[key]
+    return key.replace("_", " ").title()
+
+
+def get_au_timezone(state: Optional[str], now: Optional[datetime] = None) -> str:
+    if not state:
+        return ""
+    st = state.strip().upper()
+    iana = STATE_TO_IANA_TZ.get(st)
+    if not iana:
+        return ""
+    dt_utc = now or datetime.now(timezone.utc)
+    try:
+        tz_abbr = dt_utc.astimezone(ZoneInfo(iana)).tzname()
+        if tz_abbr in {"AEDT", "AEST", "ACDT", "ACST", "AWST"}:
+            return tz_abbr
+    except Exception:
+        pass
+
+    # Deterministic fallback for Australian DST (first Sunday Oct -> first Sunday Apr)
+    month = dt_utc.month
+    in_dst = month >= 10 or month <= 3
+    if st in {"NSW", "ACT", "VIC", "TAS"}:
+        return "AEDT" if in_dst else "AEST"
+    if st == "SA":
+        return "ACDT" if in_dst else "ACST"
+    if st == "QLD":
+        return "AEST"
+    if st == "NT":
+        return "ACST"
+    if st == "WA":
+        return "AWST"
+    return ""
+
+
+def format_au_address(
+    address: Optional[str],
+    suburb: Optional[str],
+    state: Optional[str],
+    postcode: Optional[str],
+) -> str:
+    addr = (address or "").strip()
+    sub = (suburb or "").strip()
+    st = (state or "").strip().upper()
+    pc = (postcode or "").strip()
+
+    locality = " ".join(part for part in [sub, st, pc] if part).strip()
+    if addr and locality:
+        addr_lower = addr.lower()
+        # Avoid duplicating suburb/postcode if already included in street address
+        if (sub and sub.lower() in addr_lower) or (pc and pc in addr):
+            return addr
+        return f"{addr}, {locality}"
+    return addr or locality
+
+
+def format_website(website: Optional[str]) -> str:
+    raw = (website or "").strip()
+    if not raw or raw in {"#", "-", "none", "null", "n/a"}:
+        return "NO WEBSITE"
+    if raw.upper() == "NO WEBSITE":
+        return "NO WEBSITE"
+    dom = extract_domain(raw)
+    if dom:
+        return dom
+    cleaned = re.sub(r"^https?://", "", raw, flags=re.I)
+    cleaned = re.sub(r"^www\.", "", cleaned, flags=re.I).rstrip("/")
+    return cleaned if cleaned else "NO WEBSITE"
+
+
+def format_lead_export_row(lead: Dict[str, Any]) -> Dict[str, str]:
+    """Maps a lead record dict to the standardized 10-column export schema."""
+    company_name = (lead.get("business_name") or lead.get("trading_name") or "").strip()
+    contact_name = (
+        lead.get("founder_name")
+        or lead.get("owner_name_full")
+        or lead.get("owner_display_name")
+        or lead.get("owner")
+        or ""
+    ).strip()
+    role = (lead.get("founder_role") or lead.get("owner_role") or "").strip()
+    company_size = (lead.get("company_size") or "").strip()
+    website = format_website(lead.get("website"))
+    email = (lead.get("email_published") or lead.get("email") or "").strip()
+    phone = (lead.get("phone_e164") or lead.get("phone") or "").strip()
+    address = format_au_address(
+        lead.get("address"),
+        lead.get("suburb"),
+        lead.get("state"),
+        lead.get("postcode"),
+    )
+    industry = format_industry(lead.get("trade"))
+    tz = get_au_timezone(lead.get("state"))
+
+    return {
+        "Company Name": company_name,
+        "Contact Name": contact_name,
+        "Role": role,
+        "Company Size": company_size,
+        "Website": website,
+        "Email": email,
+        "Phone": phone,
+        "Address": address,
+        "Industry": industry,
+        "Timezone": tz,
+    }
 
 
 def load_suppression_set(file_path: str = "data/suppression.txt", db_session=None) -> Set[str]:
@@ -103,50 +268,13 @@ def export_leads(
             logger.info(f"Suppressed lead '{lead.get('business_name')}': {reason}")
             continue
 
-        # Extract primary source url from evidence
-        evidence_list = lead.get("evidence") or []
-        primary_source_url = None
-        for ev in evidence_list:
-            if ev.get("source_url"):
-                primary_source_url = ev["source_url"]
-                break
+        exportable_rows.append(format_lead_export_row(lead))
 
-        row = {
-            "ID": lead.get("id"),
-            "Business Name": lead.get("business_name"),
-            "Trading Name": lead.get("trading_name"),
-            "ABN": lead.get("abn"),
-            "ABN Status": lead.get("abn_status"),
-            "Entity Type": lead.get("entity_type"),
-            "Trade": lead.get("trade"),
-            "State": lead.get("state"),
-            "Suburb": lead.get("suburb"),
-            "Postcode": lead.get("postcode"),
-            "Address": lead.get("address"),
-            "Phone": lead.get("phone"),
-            "Phone Valid": lead.get("phone_valid", False),
-            "Phone Type": "AU Mobile Number (+614)" if (lead.get("phone") or "").startswith("+614") else "Landline/Other",
-            "Website": lead.get("website"),
-            "Website Live": lead.get("website_live", False),
-            "Email Published": lead.get("email_published"),
-            "Email Status": lead.get("email_status", "none"),
-            "Founder Name": lead.get("founder_name"),
-            "Founder Role": lead.get("founder_role"),
-            "Founder Source URL": lead.get("founder_source_url"),
-            "Licence Number": lead.get("licence_number"),
-            "Licence Status": lead.get("licence_status"),
-            "Score": lead.get("score", 0),
-            "Tier": lead_tier,
-            "Primary Source URL": primary_source_url,
-            "Last Verified": str(lead.get("last_verified") or datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")),
-        }
-        exportable_rows.append(row)
-
-    timestamp = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     csv_file = out_path / f"au_leads_{timestamp}.csv"
     xlsx_file = out_path / f"au_leads_{timestamp}.xlsx"
 
-    df = pd.DataFrame(exportable_rows)
+    df = pd.DataFrame(exportable_rows, columns=EXPORT_COLUMNS)
     df.to_csv(csv_file, index=False, encoding="utf-8-sig")
     df.to_excel(xlsx_file, index=False, engine="openpyxl")
 
