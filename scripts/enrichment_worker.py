@@ -98,6 +98,11 @@ class EnrichmentWorker:
                     details JSONB
                 );
             """)
+            self.execute_sql("""
+                ALTER TABLE businesses
+                ADD COLUMN IF NOT EXISTS social_links TEXT,
+                ADD COLUMN IF NOT EXISTS facebook_url TEXT;
+            """)
         except Exception as e:
             logger.warning(f"Error ensuring tables: {e}")
 
@@ -294,6 +299,13 @@ class EnrichmentWorker:
         website_live = crawl_res.get("website_live", False)
         if website_live:
             updates.append("website_live = TRUE")
+
+        # Persist social links (e.g. Facebook URL) discovered during website crawl at 0 credit cost
+        social_links = crawl_res.get("social_links") or {}
+        if social_links:
+            updates.append(f"social_links = COALESCE(social_links, {escape_sql(json.dumps(social_links))})")
+            if social_links.get("facebook"):
+                updates.append(f"facebook_url = COALESCE(facebook_url, {escape_sql(social_links['facebook'])})")
 
         # 2. Check for ABN found on website footer/terms
         found_abns = crawl_res.get("found_abns", [])
