@@ -91,7 +91,7 @@ def test_end_to_end_snippet_extraction_and_scoring():
         assert spent is True
         assert len(organic) == 1
         sent_payload = json.loads(mock_post.call_args.kwargs["content"])
-        assert sent_payload["q"] == 'site:facebook.com "Harbourline Plumbing" "Bondi"'
+        assert sent_payload["q"] == 'site:facebook.com "Harbourline Plumbing" "Bondi" NSW'
 
     item = organic[0]
     ok, _ = is_confident_fb_match(

@@ -164,8 +164,14 @@ def query_serper_facebook(
     Runs `site:facebook.com "<biz_name>" "<location>"` against Serper Search.
     Returns (organic_results, credit_spent).
     """
-    location_hint = suburb.strip() if suburb and suburb.strip() else (state.strip() if state else "Australia")
-    query = f'site:facebook.com "{biz_name}" "{location_hint}"'
+    if suburb and suburb.strip() and state and state.strip():
+        query = f'site:facebook.com "{biz_name}" "{suburb.strip()}" {state.strip().upper()}'
+    elif suburb and suburb.strip():
+        query = f'site:facebook.com "{biz_name}" "{suburb.strip()}" Australia'
+    elif state and state.strip():
+        query = f'site:facebook.com "{biz_name}" {state.strip().upper()} Australia'
+    else:
+        query = f'site:facebook.com "{biz_name}" Australia'
     payload = json.dumps({"q": query, "gl": "au", "hl": "en", "num": 5})
 
     for idx, key in enumerate(keys):
@@ -228,6 +234,7 @@ def run_facebook_enrichment(
         "fb_enriched_at IS NULL",
         "business_name IS NOT NULL",
         "trim(business_name) != ''",
+        "business_name !~* '\\m(llc|inc)\\M'",
     ]
 
     if only_missing_mobile:
@@ -276,8 +283,8 @@ def run_facebook_enrichment(
         ) = row
 
         if dry_run:
-            loc = suburb or state or "Australia"
-            logger.info(f"[DRY-RUN] #{biz_id} | Query: site:facebook.com \"{biz_name}\" \"{loc}\"")
+            loc = f'"{suburb}" {state}' if suburb and state else f'"{suburb or state or "Australia"}"'
+            logger.info(f'[DRY-RUN] #{biz_id} | Query: site:facebook.com "{biz_name}" {loc}')
             stats["processed"] += 1
             continue
 
