@@ -187,6 +187,20 @@ def query_serper_facebook(
     return None, False
 
 
+def sql_literal(val: Any) -> str:
+    """Safely format a Python value as a PostgreSQL literal for Simple Query execution (PgBouncer-safe)."""
+    if val is None:
+        return "NULL"
+    if isinstance(val, bool):
+        return "TRUE" if val else "FALSE"
+    if isinstance(val, int):
+        return str(int(val))
+    if isinstance(val, float):
+        return str(float(val))
+    s = str(val).replace("\x00", "").replace("'", "''")
+    return f"'{s}'"
+
+
 def ensure_fb_columns(pg: pg8000.native.Connection):
     pg.run("""
         ALTER TABLE businesses
@@ -215,7 +229,6 @@ def run_facebook_enrichment(
         "business_name IS NOT NULL",
         "trim(business_name) != ''",
     ]
-    params: Dict[str, Any] = {"lim": limit}
 
     if only_missing_mobile:
         conditions.append("COALESCE(has_mobile, FALSE) = FALSE")
@@ -225,11 +238,9 @@ def run_facebook_enrichment(
         )
 
     if state_filter:
-        conditions.append("UPPER(TRIM(state)) = :state")
-        params["state"] = state_filter.strip().upper()
+        conditions.append(f"UPPER(TRIM(state)) = {sql_literal(state_filter.strip().upper())}")
     if trade_filter:
-        conditions.append("LOWER(TRIM(trade)) = :trade")
-        params["trade"] = trade_filter.strip().lower()
+        conditions.append(f"LOWER(TRIM(trade)) = {sql_literal(trade_filter.strip().lower())}")
 
     where_sql = " AND ".join(conditions)
     rows = pg.run(
@@ -241,9 +252,8 @@ def run_facebook_enrichment(
         FROM businesses
         WHERE {where_sql}
         ORDER BY (COALESCE(has_mobile, FALSE) = FALSE) DESC, id DESC
-        LIMIT :lim;
-        """,
-        **params,
+        LIMIT {int(limit)};
+        """
     )
 
     logger.info(f"Loaded {len(rows)} candidate leads for targeted Facebook Serper enrichment (dry_run={dry_run}).")
@@ -299,7 +309,7 @@ def run_facebook_enrichment(
                 best_item = item
 
         if not best_item:
-            pg.run("UPDATE businesses SET fb_enriched_at = CURRENT_TIMESTAMP WHERE id = :id;", id=biz_id)
+            pg.run(f"UPDATE businesses SET fb_enriched_at = CURRENT_TIMESTAMP WHERE id = {int(biz_id)};")
             time.sleep(0.35)
             continue
 
@@ -360,11 +370,10 @@ def run_facebook_enrichment(
             phone_type = "AU Mobile Number (+614)"
             stats["new_mobiles"] += 1
             pg.run(
-                """
+                f"""
                 INSERT INTO evidence (business_id, field, value, source_name, source_url, confidence, retrieved_at)
-                VALUES (:bid, 'phone_e164', :val, 'facebook_google_snippet', :url, :conf, CURRENT_TIMESTAMP);
-                """,
-                bid=biz_id, val=new_mobile, url=fb_url, conf=best_conf,
+                VALUES ({int(biz_id)}, 'phone_e164', {sql_literal(new_mobile)}, 'facebook_google_snippet', {sql_literal(fb_url)}, {float(best_conf)}, CURRENT_TIMESTAMP);
+                """
             )
         elif new_landline and not curr_phone:
             final_phone = new_landline
@@ -375,11 +384,10 @@ def run_facebook_enrichment(
             final_email = new_email
             stats["new_emails"] += 1
             pg.run(
-                """
+                f"""
                 INSERT INTO evidence (business_id, field, value, source_name, source_url, confidence, retrieved_at)
-                VALUES (:bid, 'email_published', :val, 'facebook_google_snippet', :url, :conf, CURRENT_TIMESTAMP);
-                """,
-                bid=biz_id, val=new_email, url=fb_url, conf=best_conf,
+                VALUES ({int(biz_id)}, 'email_published', {sql_literal(new_email)}, 'facebook_google_snippet', {sql_literal(fb_url)}, {float(best_conf)}, CURRENT_TIMESTAMP);
+                """
             )
 
         final_owner_verified = bool(curr_owner_verified)
@@ -389,13 +397,11 @@ def run_facebook_enrichment(
             final_owner_disp = derive_display_name(new_owner_name)
             stats["new_owners"] += 1
             pg.run(
-                """
+                f"""
                 INSERT INTO owners (business_id, name_full, display_name, role, source, evidence_quote, evidence_url, verified, created_at)
-                VALUES (:bid, :nf, :nd, :role, 'facebook_google_snippet', :quote, :url, TRUE, CURRENT_TIMESTAMP)
+                VALUES ({int(biz_id)}, {sql_literal(new_owner_name)}, {sql_literal(final_owner_disp)}, {sql_literal(new_owner_role)}, 'facebook_google_snippet', {sql_literal(new_owner_quote)}, {sql_literal(fb_url)}, TRUE, CURRENT_TIMESTAMP)
                 ON CONFLICT DO NOTHING;
-                """,
-                bid=biz_id, nf=new_owner_name, nd=final_owner_disp,
-                role=new_owner_role, quote=new_owner_quote, url=fb_url,
+                """
             )
 
         # Recompute honest score & tier
@@ -417,60 +423,58 @@ def run_facebook_enrichment(
         }
         new_score, new_tier, _ = calculate_lead_score(score_obj)
 
+        phone_sql = sql_literal(final_phone if (new_mobile or new_landline) else None)
+        ptype_sql = sql_literal(phone_type)
+        has_mob_sql = sql_literal(final_has_mobile)
+        email_sql = sql_literal(final_email if new_email else None)
+        owner_full_sql = sql_literal(new_owner_name)
+        owner_disp_sql = sql_literal(final_owner_disp if new_owner_name else None)
+        owner_role_sql = sql_literal(new_owner_role)
+        owner_v_sql = sql_literal(bool(new_owner_name))
+        fb_url_sql = sql_literal(fb_url)
+        social_json_sql = sql_literal(json.dumps(social_dict))
+        tier_sql = sql_literal(new_tier)
+
         try:
             pg.run(
-                """
+                f"""
                 UPDATE businesses
-                SET facebook_url = COALESCE(facebook_url, :fb_url),
-                    social_links = :social_json,
-                    phone_e164 = COALESCE(:phone, phone_e164),
-                    phone_type = COALESCE(:ptype, phone_type),
-                    has_mobile = COALESCE(has_mobile, FALSE) OR :has_mob,
-                    email_published = COALESCE(NULLIF(trim(email_published), ''), :email),
-                    email_status = CASE WHEN :email IS NOT NULL AND (email_published IS NULL OR trim(email_published) = '') THEN 'Valid (syntax passed)' ELSE email_status END,
-                    owner_name_full = COALESCE(owner_name_full, :owner_full),
-                    owner_display_name = COALESCE(owner_display_name, :owner_disp),
-                    owner_role = COALESCE(owner_role, :owner_role),
-                    owner_source = COALESCE(owner_source, CASE WHEN :owner_v THEN 'facebook_google_snippet' ELSE NULL END),
-                    owner_verified = COALESCE(owner_verified, FALSE) OR :owner_v,
+                SET facebook_url = COALESCE(facebook_url, {fb_url_sql}),
+                    social_links = {social_json_sql},
+                    phone_e164 = COALESCE({phone_sql}, phone_e164),
+                    phone_type = COALESCE({ptype_sql}, phone_type),
+                    has_mobile = COALESCE(has_mobile, FALSE) OR {has_mob_sql},
+                    email_published = COALESCE(NULLIF(trim(email_published), ''), {email_sql}),
+                    email_status = CASE WHEN {email_sql} IS NOT NULL AND (email_published IS NULL OR trim(email_published) = '') THEN 'Valid (syntax passed)' ELSE email_status END,
+                    owner_name_full = COALESCE(owner_name_full, {owner_full_sql}),
+                    owner_display_name = COALESCE(owner_display_name, {owner_disp_sql}),
+                    owner_role = COALESCE(owner_role, {owner_role_sql}),
+                    owner_source = COALESCE(owner_source, CASE WHEN {owner_v_sql} THEN 'facebook_google_snippet' ELSE NULL END),
+                    owner_verified = COALESCE(owner_verified, FALSE) OR {owner_v_sql},
                     source_names = CASE
                         WHEN source_names IS NULL THEN ARRAY['facebook_google_snippet']
                         WHEN NOT ('facebook_google_snippet' = ANY(source_names)) THEN array_append(source_names, 'facebook_google_snippet')
                         ELSE source_names
                     END,
-                    score = GREATEST(COALESCE(score, 0), :score),
-                    tier = :tier,
+                    score = GREATEST(COALESCE(score, 0), {int(new_score)}),
+                    tier = {tier_sql},
                     fb_enriched_at = CURRENT_TIMESTAMP,
                     updated_at = CURRENT_TIMESTAMP
-                WHERE id = :id;
-                """,
-                id=biz_id,
-                fb_url=fb_url,
-                social_json=json.dumps(social_dict),
-                phone=final_phone if (new_mobile or new_landline) else None,
-                ptype=phone_type,
-                has_mob=final_has_mobile,
-                email=final_email if new_email else None,
-                owner_full=new_owner_name,
-                owner_disp=final_owner_disp if new_owner_name else None,
-                owner_role=new_owner_role,
-                owner_v=bool(new_owner_name),
-                score=new_score,
-                tier=new_tier,
+                WHERE id = {int(biz_id)};
+                """
             )
         except Exception as ue:
             # Handle unique phone constraint collision safely
             if "23505" in str(ue):
                 pg.run(
-                    """
+                    f"""
                     UPDATE businesses
-                    SET facebook_url = COALESCE(facebook_url, :fb_url),
-                        social_links = :social_json,
+                    SET facebook_url = COALESCE(facebook_url, {fb_url_sql}),
+                        social_links = {social_json_sql},
                         fb_enriched_at = CURRENT_TIMESTAMP,
                         updated_at = CURRENT_TIMESTAMP
-                    WHERE id = :id;
-                    """,
-                    id=biz_id, fb_url=fb_url, social_json=json.dumps(social_dict),
+                    WHERE id = {int(biz_id)};
+                    """
                 )
             else:
                 raise
