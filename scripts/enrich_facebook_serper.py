@@ -131,6 +131,7 @@ def is_confident_fb_match(
         fuzz.token_sort_ratio(norm_biz, norm_cand),
         fuzz.token_sort_ratio(biz_name.lower(), cand_title.lower()),
     )
+    partial_score = fuzz.partial_ratio(norm_biz, norm_cand) if len(norm_biz) >= 6 else 0
 
     combined_text = f"{fb_title} {fb_snippet}".lower()
     geo_hit = bool(
@@ -138,11 +139,11 @@ def is_confident_fb_match(
         or (state and re.search(rf"\b{re.escape(state.lower())}\b", combined_text))
     )
 
-    # Strong name match, or moderate name match corroborated by suburb/state
-    if name_score >= 78:
+    # Strong name match, or tagline-padded title / moderate name match corroborated by geo
+    if name_score >= 75:
         return True, round(name_score / 100.0, 2)
-    if name_score >= 65 and geo_hit:
-        return True, round(name_score / 100.0, 2)
+    if (name_score >= 62 or partial_score >= 88) and geo_hit:
+        return True, round(max(name_score, partial_score) / 100.0, 2)
 
     # Exact phone match in snippet
     if existing_phone:
@@ -164,14 +165,10 @@ def query_serper_facebook(
     Runs `site:facebook.com "<biz_name>" "<location>"` against Serper Search.
     Returns (organic_results, credit_spent).
     """
-    if suburb and suburb.strip() and state and state.strip():
-        query = f'site:facebook.com "{biz_name}" "{suburb.strip()}" {state.strip().upper()}'
-    elif suburb and suburb.strip():
-        query = f'site:facebook.com "{biz_name}" "{suburb.strip()}" Australia'
-    elif state and state.strip():
-        query = f'site:facebook.com "{biz_name}" {state.strip().upper()} Australia'
+    if state and state.strip():
+        query = f'site:facebook.com "{biz_name}" {state.strip().upper()} (04 OR "@")'
     else:
-        query = f'site:facebook.com "{biz_name}" Australia'
+        query = f'site:facebook.com "{biz_name}" Australia (04 OR "@")'
     payload = json.dumps({"q": query, "gl": "au", "hl": "en", "num": 5})
 
     for idx, key in enumerate(keys):
@@ -283,8 +280,8 @@ def run_facebook_enrichment(
         ) = row
 
         if dry_run:
-            loc = f'"{suburb}" {state}' if suburb and state else f'"{suburb or state or "Australia"}"'
-            logger.info(f'[DRY-RUN] #{biz_id} | Query: site:facebook.com "{biz_name}" {loc}')
+            loc = state.strip().upper() if state and state.strip() else "Australia"
+            logger.info(f'[DRY-RUN] #{biz_id} | Query: site:facebook.com "{biz_name}" {loc} (04 OR "@")')
             stats["processed"] += 1
             continue
 
