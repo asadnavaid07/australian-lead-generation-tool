@@ -62,7 +62,7 @@ def get_gemini_key() -> str:
 def enrich_single_lead_with_gemini(
     lead: Dict[str, Any],
     api_key: Optional[str] = None,
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3.5-flash-lite",
 ) -> Dict[str, Any]:
     """
     Sends a lead's known fields to Gemini with Google Search Grounding enabled
@@ -80,7 +80,7 @@ def enrich_single_lead_with_gemini(
     abn = lead.get("abn") or ""
 
     prompt = f"""You are an Australian B2B business data researcher.
-Search the live web using Google Search to find ONLY VERIFIED missing details for this Australian business:
+Search the live web using Google Search across the business website, ABN records, Facebook, Instagram, LinkedIn, and Australian directories (Yellow Pages, TrueLocal, Hipages) to find ONLY VERIFIED missing details for this Australian business:
 
 Known Lead Details:
 - Business Name: {biz_name}
@@ -208,7 +208,7 @@ if __name__ == "__main__":
     parser.add_argument("--phone", type=str, default="", help="Known phone")
     parser.add_argument("--from-db", action="store_true", help="Pull incomplete leads from Neon DB")
     parser.add_argument("--limit", type=int, default=3, help="Number of DB leads to test (default: 3)")
-    parser.add_argument("--model", type=str, default="gemini-2.5-flash", help="Gemini model name")
+    parser.add_argument("--model", type=str, default="gemini-3.5-flash-lite", help="Gemini model name")
     args = parser.parse_args()
 
     if args.from_db:
