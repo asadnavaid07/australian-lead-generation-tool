@@ -1,16 +1,16 @@
 """
-Single-Lead & Batch Missing-Data Finder via Gemini + Live Google Search Grounding
+Single-Lead & Batch Missing-Data Finder via Live Web Search (Serper / DuckDuckGo) + Gemini LLM
 
-Give it a business lead with missing fields (owner_name, direct_mobile, email, abn, etc.)
-and Gemini searches Google live using GoogleSearch grounding, returning structured JSON
-with verified source URLs from grounding_metadata.
+Fetches live web search snippets (via Serper if SERPER_API_KEY is set, otherwise free
+DuckDuckGo HTML search) + optional WebsiteCrawler text, then asks Gemini (`gemini-3.5-flash-lite`)
+to extract ONLY verified missing fields with source URLs and evidence quotes.
 
 Usage:
     # 1. Test on a single lead right from the CLI:
-    python3 scripts/enrich_lead_gemini_search.py --name "Betteridge & Son Plumbing Pty Ltd" --state NSW
+    python3 scripts/enrich_lead_gemini_search.py --name "Big Flush Plumbing Pty Ltd" --state NSW
 
-    # 2. Test on 5 real incomplete leads from Neon DB (dry-run by default, no DB overwrite):
-    python3 scripts/enrich_lead_gemini_search.py --from-db --limit 5
+    # 2. Test on 3 real incomplete leads from Neon DB:
+    python3 scripts/enrich_lead_gemini_search.py --from-db --limit 3
 """
 
 import os
@@ -35,10 +35,13 @@ if sys.stdout.encoding != "utf-8":
     except Exception:
         pass
 
+import httpx
+from bs4 import BeautifulSoup
 from google import genai
 from google.genai import types
 
 from app.enrich.founder_extract import validate_person_name
+from app.enrich.website_crawler import WebsiteCrawler
 from app.verify.phone_verify import is_au_mobile, verify_phone_number
 
 logging.basicConfig(
@@ -49,7 +52,7 @@ logger = logging.getLogger("GeminiLeadSearch")
 
 
 def get_gemini_key() -> str:
-    load_dotenv(override=True)
+    load_dotenv(override=False)
     single = os.getenv("GEMINI_API_KEY", "").strip()
     if single:
         return single
@@ -59,14 +62,74 @@ def get_gemini_key() -> str:
     raise RuntimeError("GEMINI_API_KEY is missing in .env")
 
 
+def search_web_snippets(query: str, max_results: int = 8) -> List[Dict[str, str]]:
+    """
+    Fetches live Google/web search snippets:
+    - Uses Serper API if SERPER_API_KEY is configured.
+    - Falls back to free DuckDuckGo HTML search if no Serper key is present.
+    """
+    serper_key = os.getenv("SERPER_API_KEY", "").strip()
+    if serper_key:
+        try:
+            r = httpx.post(
+                "https://google.serper.dev/search",
+                headers={"X-API-KEY": serper_key, "Content-Type": "application/json"},
+                content=json.dumps({"q": query, "gl": "au", "hl": "en", "num": max_results}),
+                timeout=12,
+            )
+            if r.status_code == 200:
+                return [
+                    {
+                        "title": item.get("title", ""),
+                        "url": item.get("link", ""),
+                        "snippet": item.get("snippet", ""),
+                    }
+                    for item in r.json().get("organic", [])[:max_results]
+                ]
+        except Exception as e:
+            logger.warning(f"Serper search failed, falling back to DuckDuckGo: {e}")
+
+    # Free DuckDuckGo HTML fallback
+    results: List[Dict[str, str]] = []
+    try:
+        url = f"https://html.duckduckgo.com/html/?q={urllib.parse.quote(query)}"
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        }
+        resp = httpx.get(url, headers=headers, timeout=12, follow_redirects=True)
+        if resp.status_code == 200:
+            soup = BeautifulSoup(resp.text, "html.parser")
+            for res in soup.select(".result"):
+                a = res.select_one(".result__a")
+                snip = res.select_one(".result__snippet")
+                if not a:
+                    continue
+                href = a.get("href", "")
+                if "uddg=" in href:
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+                    href = qs.get("uddg", [href])[0]
+                results.append({
+                    "title": a.get_text(" ", strip=True),
+                    "url": href,
+                    "snippet": snip.get_text(" ", strip=True) if snip else "",
+                })
+                if len(results) >= max_results:
+                    break
+    except Exception as e:
+        logger.warning(f"DuckDuckGo search failed for '{query}': {e}")
+
+    return results
+
+
 def enrich_single_lead_with_gemini(
     lead: Dict[str, Any],
     api_key: Optional[str] = None,
     model: str = "gemini-3.5-flash-lite",
 ) -> Dict[str, Any]:
     """
-    Sends a lead's known fields to Gemini with Google Search Grounding enabled
-    and asks ONLY for verified missing fields.
+    1. Gathers live web snippets (Serper / DuckDuckGo) + website text (if website known).
+    2. Passes real fetched text to plain Gemini (`gemini-3.5-flash-lite`) to extract
+       ONLY verified missing fields (no GoogleSearch grounding quota needed).
     """
     key = api_key or get_gemini_key()
     client = genai.Client(api_key=key)
@@ -79,8 +142,37 @@ def enrich_single_lead_with_gemini(
     email = lead.get("email") or ""
     abn = lead.get("abn") or ""
 
+    loc = f"{suburb} {state}".strip() if suburb else state
+    queries = [
+        f'"{biz_name}" {loc} (owner OR director OR founder OR ABN OR 04)',
+        f'"{biz_name}" {state} (facebook OR linkedin OR email)',
+    ]
+
+    all_snippets: List[Dict[str, str]] = []
+    seen_urls = set()
+    for q in queries:
+        for item in search_web_snippets(q, max_results=6):
+            u = item.get("url", "")
+            if u and u not in seen_urls:
+                seen_urls.add(u)
+                all_snippets.append(item)
+
+    # Also crawl website if provided (or discovered in snippets)
+    site_text = ""
+    if website and website not in ("#", "NO WEBSITE"):
+        try:
+            crawl_res = WebsiteCrawler(max_pages_per_site=3, timeout_sec=6).crawl_site(website)
+            site_text = (crawl_res.get("about_text") or crawl_res.get("all_text") or "")[:3000]
+        except Exception:
+            pass
+
+    snippets_block = "\n".join(
+        f"[{i+1}] Title: {s['title']}\n    URL: {s['url']}\n    Snippet: {s['snippet']}"
+        for i, s in enumerate(all_snippets)
+    ) or "No search snippets returned."
+
     prompt = f"""You are an Australian B2B business data researcher.
-Search the live web using Google Search across the business website, ABN records, Facebook, Instagram, LinkedIn, and Australian directories (Yellow Pages, TrueLocal, Hipages) to find ONLY VERIFIED missing details for this Australian business:
+Read ONLY the live search results and website text below to extract VERIFIED missing details for this Australian business.
 
 Known Lead Details:
 - Business Name: {biz_name}
@@ -91,11 +183,17 @@ Known Lead Details:
 - Existing Email: {email or 'Missing'}
 - Existing ABN: {abn or 'Missing'}
 
+Live Web Search Results:
+{snippets_block}
+
+Website Text Excerpt:
+{site_text or 'Not crawled / unavailable.'}
+
 Strict Rules:
-1. NEVER guess, invent, or permute emails or phone numbers. If a field is not explicitly found in search results, return null.
-2. Only return an owner/founder/director name if they are explicitly named as Owner, Founder, Director, Managing Director, Sole Trader, or Licensee for this exact business.
-3. Prefer direct Australian mobile numbers (04xx / +614xx) over landlines if published.
-4. Return ONLY valid JSON (no markdown fences) with this exact structure:
+1. ONLY extract facts explicitly present in the Search Results or Website Text above. NEVER guess, invent, or permute emails or phone numbers. If missing, return null.
+2. Only return an owner/founder/director name if explicitly identified as Owner, Founder, Director, Managing Director, Sole Trader, or Licensee for this exact business.
+3. Prefer direct Australian mobile numbers (04xx / +614xx) over landlines if present.
+4. Return ONLY valid JSON (no markdown fences) matching:
 {{
   "owner_name": string | null,
   "owner_role": string | null,
@@ -112,10 +210,7 @@ Strict Rules:
     response = client.models.generate_content(
         model=model,
         contents=prompt,
-        config=types.GenerateContentConfig(
-            tools=[types.Tool(google_search=types.GoogleSearch())],
-            temperature=0.0,
-        ),
+        config=types.GenerateContentConfig(temperature=0.0),
     )
 
     raw_text = (response.text or "").strip()
@@ -125,11 +220,9 @@ Strict Rules:
     try:
         parsed = json.loads(clean_json)
     except Exception:
-        # Try extracting JSON object if prose wrapped it
         m = re.search(r"\{[\s\S]*\}", clean_json)
         parsed = json.loads(m.group(0)) if m else {"raw_response": raw_text}
 
-    # Validate returned phone & owner name
     if isinstance(parsed, dict):
         if parsed.get("direct_mobile"):
             ok, norm, _ = verify_phone_number(str(parsed["direct_mobile"]))
@@ -138,23 +231,12 @@ Strict Rules:
             parsed["owner_name_rejected_reason"] = f"Failed person-name check: {parsed['owner_name']}"
             parsed["owner_name"] = None
 
-    # Extract actual grounding URLs from Gemini response metadata
-    grounding_urls: List[str] = []
-    try:
-        cand = response.candidates[0]
-        gm = getattr(cand, "grounding_metadata", None)
-        if gm and getattr(gm, "grounding_chunks", None):
-            for chunk in gm.grounding_chunks:
-                web = getattr(chunk, "web", None)
-                if web and getattr(web, "uri", None):
-                    grounding_urls.append(web.uri)
-    except Exception:
-        pass
-
     return {
         "input_lead": lead,
+        "search_provider": "serper" if os.getenv("SERPER_API_KEY", "").strip() else "duckduckgo",
+        "snippets_fetched": len(all_snippets),
         "gemini_result": parsed,
-        "grounding_source_urls": list(dict.fromkeys(grounding_urls)),
+        "source_urls": [s["url"] for s in all_snippets if s.get("url")],
     }
 
 
@@ -200,7 +282,7 @@ def fetch_incomplete_leads_from_db(limit: int = 5) -> List[Dict[str, Any]]:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Enrich missing lead fields using Gemini + Google Search Grounding")
+    parser = argparse.ArgumentParser(description="Enrich missing lead fields using Web Search (Serper/DDG) + Gemini")
     parser.add_argument("--name", type=str, help="Business name")
     parser.add_argument("--suburb", type=str, default="", help="Suburb")
     parser.add_argument("--state", type=str, default="NSW", help="State (e.g. NSW, VIC, SA)")
@@ -224,9 +306,7 @@ if __name__ == "__main__":
     else:
         parser.error("Provide --name 'Business Name' or --from-db")
 
-    results = []
     for lead in leads_to_check:
-        logger.info(f"Querying Gemini + Google Search for: {lead['business_name']} ({lead.get('suburb') or lead.get('state')})...")
+        logger.info(f"Searching & extracting with Gemini for: {lead['business_name']} ({lead.get('suburb') or lead.get('state')})...")
         res = enrich_single_lead_with_gemini(lead, model=args.model)
-        results.append(res)
         print(json.dumps(res, indent=2, ensure_ascii=False))
