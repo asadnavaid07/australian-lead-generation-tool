@@ -264,23 +264,35 @@ Strict Rules:
 
     response = None
     last_err = None
+    models_to_try = list(dict.fromkeys([model, "gemini-3.5-flash"]))
     for key in keys:
         client = genai.Client(api_key=key)
-        try:
-            _rate_limit_gemini()
-            response = client.models.generate_content(
-                model=model,
-                contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.0),
-            )
+        for mod in models_to_try:
+            for attempt in range(2):
+                try:
+                    _rate_limit_gemini()
+                    response = client.models.generate_content(
+                        model=mod,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(temperature=0.0),
+                    )
+                    break
+                except Exception as e:
+                    last_err = e
+                    err_s = str(e)
+                    if "503" in err_s or "UNAVAILABLE" in err_s or "500" in err_s:
+                        logger.warning(f"Gemini {mod} transient error ({err_s[:80]}). Retrying/falling back in 5s...")
+                        time.sleep(5)
+                        continue
+                    if "429" in err_s or "RESOURCE_EXHAUSTED" in err_s:
+                        logger.warning(f"Gemini key {key[:8]}... hit 429 rate/quota limit on {mod}. Backing off 15s...")
+                        time.sleep(15)
+                        break
+                    raise
+            if response is not None:
+                break
+        if response is not None:
             break
-        except Exception as e:
-            last_err = e
-            if "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e):
-                logger.warning(f"Gemini key {key[:8]}... hit 429 rate/quota limit. Trying next key or backing off 15s...")
-                time.sleep(15)
-                continue
-            raise
 
     if response is None:
         raise RuntimeError(f"All Gemini keys exhausted/rate-limited: {last_err}")
