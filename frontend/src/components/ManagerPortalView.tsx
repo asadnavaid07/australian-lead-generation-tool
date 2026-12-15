@@ -18,6 +18,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { BusinessDetailModal } from "./BusinessDetailModal";
+import { FacebookScraperBadge } from "./FacebookScraperBadge";
 import { LeadNotesModal } from "./LeadNotesModal";
 import { FEATURE_FLAGS } from "../config/features";
 
@@ -628,6 +629,7 @@ export const ManagerPortalView: React.FC<ManagerPortalViewProps> = ({
                                         </span>
                                       )}
                                     </div>
+                                    <FacebookScraperBadge lead={lead} />
                                   </td>
                                   <td className="py-3 px-4">
                                     <span

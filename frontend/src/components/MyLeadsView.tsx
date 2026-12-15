@@ -17,6 +17,7 @@ import {
   MapPin,
 } from "lucide-react";
 import { BusinessDetailModal } from "./BusinessDetailModal";
+import { FacebookScraperBadge } from "./FacebookScraperBadge";
 import { LeadNotesModal } from "./LeadNotesModal";
 
 interface MyLeadsViewProps {
@@ -287,6 +288,7 @@ export const MyLeadsView: React.FC<MyLeadsViewProps> = ({
                         ) : (
                           <div className="text-zinc-400 italic text-[11px]">Web contact form only</div>
                         )}
+                        <FacebookScraperBadge lead={lead} />
                       </div>
 
                       {/* Box 3: Verification */}

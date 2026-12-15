@@ -29,6 +29,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { BusinessDetailModal } from "./BusinessDetailModal";
+import { FacebookScraperBadge } from "./FacebookScraperBadge";
 import { LeadNotesModal } from "./LeadNotesModal";
 
 interface LeadTableProps {
@@ -885,6 +886,7 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                         <span>Web contact form only</span>
                       </div>
                     )}
+                    <FacebookScraperBadge lead={lead} />
                   </div>
 
                   {/* Manager Provenance Tag */}
@@ -1122,6 +1124,7 @@ export const LeadTable: React.FC<LeadTableProps> = ({
                           ) : (
                             <span className="text-[11px] text-zinc-400 italic mt-0.5 block">Web form only</span>
                           )}
+                          <FacebookScraperBadge lead={lead} />
                         </td>
 
                         {/* Tier */}

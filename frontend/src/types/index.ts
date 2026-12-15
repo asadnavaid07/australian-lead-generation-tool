@@ -63,6 +63,7 @@ export interface Lead {
   score: number;
   tier: LeadTier;
   evidence: EvidenceRecord[];
+  facebook_scraped?: boolean; // a contact detail came from our Facebook page scraper
   assigned_manager_id?: string | null;
   assigned_manager_name?: string | null;
   assigned_at?: string | null;

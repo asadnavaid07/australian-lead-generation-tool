@@ -353,6 +353,7 @@ export async function GET(request: Request) {
         licence_status: r.licence_status || undefined,
         notes: r.owner_evidence_quote || undefined,
         evidence: attachedEvidence,
+        facebook_scraped: (r.source_names || []).includes("facebook_page"),
         assigned_manager_id: r.assigned_manager_id || null,
         assigned_manager_name: r.assigned_manager_id ? (userMap.get(r.assigned_manager_id)?.name || r.assigned_manager_id) : null,
         assigned_at: r.assigned_at ? new Date(r.assigned_at).toISOString() : null,
