@@ -36,6 +36,7 @@ export async function GET(request: Request) {
     const tier = searchParams.get("tier")?.trim() || "all";
     const state = searchParams.get("state")?.trim() || "all";
     const onlyFounders = searchParams.get("onlyFounders") === "true";
+    const source = searchParams.get("source")?.trim() || "all";
     const phoneType = searchParams.get("phoneType")?.trim() || searchParams.get("phone")?.trim() || "all";
     const idParam = searchParams.get("id");
     const managerIdParam = searchParams.get("managerId")?.trim();
@@ -153,6 +154,11 @@ export async function GET(request: Request) {
       // Direct owner / founder filter
       if (onlyFounders) {
         conditions.push(`(owner_verified = TRUE OR (owner_name_full IS NOT NULL AND trim(owner_name_full) != ''))`);
+      }
+
+      // Leads that got a contact detail from our Facebook page scraper
+      if (source === "facebook_scraper") {
+        conditions.push(`'facebook_page' = ANY(source_names)`);
       }
 
       // Phone type filter (e.g. AU Mobile starting with 04 / +614, Landline & other, No phone)

@@ -83,6 +83,7 @@ export const LeadTable: React.FC<LeadTableProps> = ({
   const [selectedTrade, setSelectedTrade] = useState("all");
   const [selectedTier, setSelectedTier] = useState("all");
   const [selectedPhoneType, setSelectedPhoneType] = useState("all");
+  const [selectedSource, setSelectedSource] = useState("all");
   const [onlyFounders, setOnlyFounders] = useState(false);
   const [viewMode, setViewMode] = useState<"table" | "cards">("table");
   const [modalLead, setModalLead] = useState<Lead | null>(null);
@@ -190,7 +191,7 @@ export const LeadTable: React.FC<LeadTableProps> = ({
   React.useEffect(() => {
     setCurrentPage(1);
     setSelectedLeadIds(new Set());
-  }, [debouncedSearch, selectedTrade, selectedTier, selectedPhoneType, selectedMemberFilter, onlyFounders, pageSize, selectedAssignedFilter]);
+  }, [debouncedSearch, selectedTrade, selectedTier, selectedPhoneType, selectedSource, selectedMemberFilter, onlyFounders, pageSize, selectedAssignedFilter]);
 
   // Fetch paginated leads from /api/leads (connected to `businesses` table)
   React.useEffect(() => {
@@ -204,6 +205,7 @@ export const LeadTable: React.FC<LeadTableProps> = ({
     if (selectedTrade !== "all") params.set("trade", selectedTrade);
     if (selectedTier !== "all") params.set("tier", selectedTier);
     if (selectedPhoneType !== "all") params.set("phoneType", selectedPhoneType);
+    if (selectedSource !== "all") params.set("source", selectedSource);
     if (onlyFounders) params.set("onlyFounders", "true");
 
     // STRICT ROLE ISOLATION:
@@ -249,7 +251,7 @@ export const LeadTable: React.FC<LeadTableProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [currentPage, pageSize, debouncedSearch, selectedTrade, selectedTier, selectedPhoneType, selectedMemberFilter, onlyFounders, selectedAssignedFilter, isManager, isAdmin, currentUser.id]);
+  }, [currentPage, pageSize, debouncedSearch, selectedTrade, selectedTier, selectedPhoneType, selectedSource, selectedMemberFilter, onlyFounders, selectedAssignedFilter, isManager, isAdmin, currentUser.id]);
 
   // Manager Assign to Member Handler (Single or Bulk)
   const handleAssignToMember = async (memberIdToAssign: string | null) => {
@@ -668,6 +670,17 @@ export const LeadTable: React.FC<LeadTableProps> = ({
               <option value="mobile">AU Mobile (04... / +61 4...)</option>
               <option value="landline">Landline / Other</option>
               <option value="no_phone">No Phone</option>
+            </select>
+
+            {/* Lead Source Filter */}
+            <select
+              value={selectedSource}
+              onChange={(e) => setSelectedSource(e.target.value)}
+              aria-label="Lead Source Filter"
+              className="px-3 py-2 bg-zinc-50 border border-zinc-200 rounded-lg text-xs font-medium text-zinc-800 focus:outline-none focus:border-zinc-900 cursor-pointer"
+            >
+              <option value="all">All Sources</option>
+              <option value="facebook_scraper">Facebook Scraper</option>
             </select>
 
             {/* View Mode Toggle */}
