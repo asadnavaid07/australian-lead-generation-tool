@@ -176,6 +176,7 @@ export async function GET(request: Request) {
     const tier = searchParams.get("tier")?.trim() || "all";
     const state = searchParams.get("state")?.trim() || "all";
     const onlyFounders = searchParams.get("onlyFounders") === "true";
+    const source = searchParams.get("source")?.trim() || "all";
     const phoneType = searchParams.get("phoneType")?.trim() || "all";
     const managerIdParam = searchParams.get("managerId")?.trim();
     const assignedParam = searchParams.get("assigned")?.trim();
@@ -278,6 +279,10 @@ export async function GET(request: Request) {
 
     if (onlyFounders) {
       conditions.push(`(b.owner_verified = TRUE OR (b.owner_name_full IS NOT NULL AND trim(b.owner_name_full) != ''))`);
+    }
+
+    if (source === "facebook_scraper") {
+      conditions.push(`'facebook_page' = ANY(b.source_names)`);
     }
 
     if (phoneType && phoneType !== "all") {
