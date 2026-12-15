@@ -68,6 +68,7 @@ data/abn_cache/
 data/raw_osm_leads.json
 data/engine_state.json
 data/completed_serper_queries.json
+data/fb_page_*.jsonl
 backup/
 *.zip
 *.part

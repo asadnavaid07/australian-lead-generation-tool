@@ -2,6 +2,7 @@
 
 import React, { useEffect } from "react";
 import { Lead, User, LeadNote } from "../types";
+import { FacebookScraperBadge } from "./FacebookScraperBadge";
 import {
   X,
   UserCheck,
@@ -67,6 +68,7 @@ export const BusinessDetailModal: React.FC<BusinessDetailModalProps> = ({
               <span className="text-[11px] font-medium text-zinc-700 bg-zinc-100 border border-zinc-200/80 px-2 py-0.5 rounded-md">
                 {lead.tier} Lead
               </span>
+              <FacebookScraperBadge lead={lead} />
             </div>
             <h3 className="text-lg font-semibold text-zinc-900 tracking-tight break-words">
               {lead.business_name}
