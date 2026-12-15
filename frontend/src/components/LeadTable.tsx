@@ -145,7 +145,6 @@ export const LeadTable: React.FC<LeadTableProps> = ({
       if (selectedTrade !== "all") params.set("trade", selectedTrade);
       if (selectedTier !== "all") params.set("tier", selectedTier);
       if (selectedPhoneType !== "all") params.set("phoneType", selectedPhoneType);
-      if (selectedSource !== "all") params.set("source", selectedSource);
       if (onlyFounders) params.set("onlyFounders", "true");
       if (isAdmin && selectedAssignedFilter !== "all") params.set("assigned", selectedAssignedFilter);
       if (isManager && selectedMemberFilter !== "all") params.set("memberAssigned", selectedMemberFilter);
